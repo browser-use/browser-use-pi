@@ -176,12 +176,16 @@ export class BrowserUse {
             baseUrl: 'https://openrouter.ai/api/v1',
           }
         : resolvedModel;
-    // Delivery turns restrict top-level tools with allowed_tools, so Pi must not move the tools into additional_tools items.
+    // Keep the Pi 0.87.1 request form: delivery turns need top-level tools, and reasoning.effort carries the level.
     const model =
       routedModel?.provider === 'openai' && routedModel.api === 'openai-responses'
         ? ({
             ...routedModel,
-            compat: { ...routedModel.compat, supportsAdditionalTools: false },
+            compat: {
+              ...routedModel.compat,
+              supportsAdditionalTools: false,
+              supportsMidConvoEffort: false,
+            },
           } as typeof routedModel)
         : routedModel;
     if (!model)
