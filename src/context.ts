@@ -61,7 +61,7 @@ export function contextChars(messages: AgentMessage[]): number {
 }
 
 /** Pi keeps the prompt as leading system messages; budgets count it once through system. */
-export const conversation = (messages: AgentMessage[]) =>
+export const conversation = (messages: AgentMessage[]): AgentMessage[] =>
   messages.filter((m) => m.role !== 'system');
 export const contextWindowError = (message: string) =>
   /context.{0,30}(?:exceed|length|limit|window|too (?:long|large))|maximum.{0,20}token|prompt is too long|too many tokens/i.test(
