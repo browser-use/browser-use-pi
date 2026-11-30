@@ -168,7 +168,7 @@ export class BrowserUse {
         : undefined);
     // Pi 0.85.1 sends configuration_update via Messages, which OpenRouter Opus 5 rejects.
     // Keep caller-supplied model collections untouched. Remove when upstream fixes routing.
-    const model =
+    const routedModel =
       !options.models && modelName === 'openrouter/anthropic/claude-opus-5' && resolvedModel
         ? {
             ...resolvedModel,
@@ -176,6 +176,14 @@ export class BrowserUse {
             baseUrl: 'https://openrouter.ai/api/v1',
           }
         : resolvedModel;
+    // Delivery turns restrict top-level tools with allowed_tools, so Pi must not move the tools into additional_tools items.
+    const model =
+      routedModel?.provider === 'openai' && routedModel.api === 'openai-responses'
+        ? ({
+            ...routedModel,
+            compat: { ...routedModel.compat, supportsAdditionalTools: false },
+          } as typeof routedModel)
+        : routedModel;
     if (!model)
       throw new Error(
         `Unknown model ${modelName}. Supply a Pi models collection with this model registered.`,
