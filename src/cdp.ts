@@ -62,6 +62,8 @@ export class CDP {
   observeResponse:
     ((method: string, params: unknown, result: unknown, sessionId?: string) => void) | undefined;
   observeEvent: ((method: string, params: unknown, sessionId?: string) => void) | undefined;
+  /** Wraps every Page.captureScreenshot (the action highlight hides its overlay for it). */
+  aroundScreenshot: (<T>(capture: () => Promise<T>) => Promise<T>) | undefined;
   private pending = new Map<number, Pending>();
   private listeners = new Set<Listener>();
   private constructor(
@@ -216,6 +218,17 @@ export class CDP {
   send<M extends keyof Commands>(
     method: M,
     params: Commands[M]['paramsType'][0] = {} as Commands[M]['paramsType'][0],
+    sessionId?: string,
+  ): Promise<Commands[M]['returnType']> {
+    const around = method === 'Page.captureScreenshot' ? this.aroundScreenshot : undefined;
+    return around
+      ? around(() => this.dispatch(method, params, sessionId))
+      : this.dispatch(method, params, sessionId);
+  }
+
+  private dispatch<M extends keyof Commands>(
+    method: M,
+    params: Commands[M]['paramsType'][0],
     sessionId?: string,
   ): Promise<Commands[M]['returnType']> {
     if (

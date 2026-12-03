@@ -52,4 +52,4 @@ Normal code errors retain JS state. Worker exits, cancellation and cell timeouts
 
 ## Show the interaction target
 
-Set `highlightActions: true` in `BrowserUse.create`. The original Browser Use orange corner brackets animate around clicked or typed-into elements, including raw CDP actions. They stay for one second, then fade over 300 ms. Off by default. The transient element is `aria-hidden`, uses a closed shadow root and passes pointer input through. It adds no labels to the AX tree. Cosmetic failures never fail the action.
+Set `highlightActions: true` in `BrowserUse.create`. An orange box shows around clicked or typed-into elements, including raw CDP actions, for 1.3 s. Off by default. It is Chrome's DevTools overlay (`Overlay.highlightNode`): nothing is written into the page, so page scripts, MutationObservers and the AX tree never see it. It shows in live view and screencasts and is hidden for every screenshot, so the model never sees it. Cosmetic failures never fail the action.
