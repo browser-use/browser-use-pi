@@ -374,11 +374,11 @@ test('close is idempotent and closes active execution', async () => {
 });
 
 for (const enabled of [false, true]) {
-  test(`interaction corner brackets are passive, transient and opt-in: ${enabled}`, async () => {
+  test(`interaction highlight is an overlay, never in the page or a screenshot, and opt-in: ${enabled}`, async () => {
     const session = await BrowserUse.create({ model: 'openai/gpt-5.4', highlightActions: enabled });
     try {
       await session.execute(`
-        await page.goto('data:text/html,<label>Postal code <input id="postal"></label><button onclick="window.clicked=event.isTrusted">Save</button>');
+        await page.goto('data:text/html,<label>Postal code <input id="postal"></label><button onclick="window.clicked=event.isTrusted">Save</button><script>window.records=0;new MutationObserver(r=>window.records+=r.length).observe(document,{subtree:true,childList:true,attributes:true})</script>');
         const before = await snapshot();
         const input = before.nodes.find(n=>n.role==='textbox').id;
         await page.cdp('DOM.focus',{backendNodeId:input});
@@ -389,40 +389,23 @@ for (const enabled of [false, true]) {
       assert.equal(
         (
           await session.execute(
-            `await page.evaluate(()=>!!document.querySelector('[data-browser-use-interaction-highlight]'))`,
+            `await page.evaluate(()=>[window.records, document.querySelectorAll('[data-browser-use-interaction-highlight]').length].join())`,
           )
         ).text,
-        String(enabled),
+        "'0,0'",
       );
-      if (enabled) {
-        assert.equal(
-          (
-            await session.execute(
-              `await page.evaluate(()=>getComputedStyle(document.querySelector('[data-browser-use-interaction-highlight]')).pointerEvents)`,
-            )
-          ).text,
-          "'none'",
-        );
-        assert.equal(
-          (
-            await session.execute(
-              `await page.evaluate(()=>document.querySelector('[data-browser-use-interaction-highlight]').getAttribute('aria-hidden'))`,
-            )
-          ).text,
-          "'true'",
-        );
-      }
-      const shot = await session.execute('await screenshot()');
-      assert.ok(shot.images.length);
+      // A click draws around the button: a raw capture (the screenshot hook unset) sees the box, a screenshot never.
+      const shots = await session.execute(`
+        const b=(await page.cdp('DOM.getBoxModel',{backendNodeId:(await snapshot()).nodes.find(n=>n.role==='button').id})).model.border;
+        await page.clickAt((b[0]+b[4])/2,(b[1]+b[5])/2);
+        await new Promise(resolve=>setTimeout(resolve,300));
+        const raw=async()=>{const h=browser.aroundScreenshot;browser.aroundScreenshot=undefined;try{return (await page.cdp('Page.captureScreenshot',{format:'png'})).data}finally{browser.aroundScreenshot=h}};
+        const onScreen=await raw();
+        const model=(await page.cdp('Page.captureScreenshot',{format:'png'})).data;
+        [onScreen!==model, (await raw())===model, await page.evaluate(()=>window.records)].join();
+      `);
+      assert.equal(shots.text, `'${enabled},true,0'`);
       await session.execute('await new Promise(resolve=>setTimeout(resolve,1400))');
-      assert.equal(
-        (
-          await session.execute(
-            `await page.evaluate(()=>!!document.querySelector('[data-browser-use-interaction-highlight]'))`,
-          )
-        ).text,
-        'false',
-      );
       assert.equal(
         (
           await session.execute(
@@ -431,10 +414,6 @@ for (const enabled of [false, true]) {
         ).text,
         'true',
       );
-      await session.execute(`
-        const q=(await page.cdp('DOM.getBoxModel',{backendNodeId:(await snapshot()).nodes.find(n=>n.role==='button').id})).model.content;
-        await page.clickAt((q[0]+q[2]+q[4]+q[6])/4,(q[1]+q[3]+q[5]+q[7])/4);
-      `);
       assert.equal((await session.execute('await page.evaluate(()=>window.clicked)')).text, 'true');
     } finally {
       await session.close();

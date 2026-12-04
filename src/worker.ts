@@ -97,6 +97,7 @@ async function downloads() {
 }
 let captcha = new CaptchaWatch(browser, { off: config.captchaSolver === false });
 let highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
+browser.aroundScreenshot = highlight?.hidden; // the model never sees the box
 let tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
 const chromiumEmptyPageUrls = new Set([
   'about:blank',
@@ -291,6 +292,7 @@ Object.assign(realm, {
     watchDownloads();
     captcha = new CaptchaWatch(browser, { off: config.captchaSolver === false });
     highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
+    browser.aroundScreenshot = highlight?.hidden;
     browser.observeResponse = captureResponse;
     tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
     Object.assign(realm, { browser, tabs, page: deferredPage(targetId) });
