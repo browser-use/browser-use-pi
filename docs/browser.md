@@ -52,4 +52,4 @@ Normal code errors retain JS state. Worker exits, cancellation and cell timeouts
 
 ## Show the interaction target
 
-Set `highlightActions: true` in `BrowserUse.create`. An orange box shows around clicked or typed-into elements, including raw CDP actions, for 1.3 s. Off by default. It is Chrome's DevTools overlay (`Overlay.highlightNode`): nothing is written into the page, so page scripts, MutationObservers and the AX tree never see it. It shows in live view and screencasts and is hidden for every screenshot, so the model never sees it. Cosmetic failures never fail the action.
+Set `highlightActions: true` in `BrowserUse.create`. An orange box shows around clicked or typed-into elements, including raw CDP actions, for 1.3 s. Off by default. It is Chrome's DevTools overlay (`Overlay.highlightRect` around the element's content quads, so a borderless link gets an outline too): nothing is written into the page, so page scripts, MutationObservers and the AX tree never see it. It shows in live view and screencasts and is hidden for every screenshot, so the model never sees it. Cosmetic failures never fail the action.
