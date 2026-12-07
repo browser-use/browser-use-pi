@@ -7,7 +7,7 @@ import { readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { CDP } from './cdp.js';
+import { CDP, webSocketEndpoint } from './cdp.js';
 import { Page, Tabs } from './page.js';
 import type { Image, WorkerConfig, WorkerRequest, WorkerResponse } from './protocol.js';
 import { installDomainPolicy, fillSecret } from './policy.js';
@@ -268,7 +268,13 @@ function browserCodeSession() {
     waitFor(
       method: string,
       options: { predicate?: (params: unknown) => boolean; timeoutMs?: number } = {},
+      ...rest: never[]
     ) {
+      // As on BrowserCode, the old positional shapes fail loudly instead of dropping the predicate or timeout.
+      if (typeof options === 'function' || rest.length > 0)
+        throw new TypeError(
+          'waitFor(method, { predicate, timeoutMs }) — pass the predicate and timeout in the options object',
+        );
       const waiting = new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           stop();
@@ -298,9 +304,16 @@ function browserCodeSession() {
     get: (target, key) => (key in target ? Reflect.get(target, key) : Reflect.get(domains, key)),
   });
 }
+/** BU_CDP_WS holds a WebSocket URL, as on BrowserCode; a failed discovery swaps the scheme. */
+async function exportEndpoint(endpoint: string) {
+  const url = await webSocketEndpoint(endpoint, config.cdpHeaders, 5_000).catch(() => '');
+  process.env.BU_CDP_WS = /^wss?:\/\//.test(url) ? url : endpoint.replace(/^http/, 'ws');
+}
 if (config.browserCodeSession) {
-  process.env.BU_CDP_WS = config.endpoint;
-  const agent = config.cdpHeaders?.['User-Agent'];
+  await exportEndpoint(config.endpoint);
+  const agent = Object.entries(config.cdpHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === 'user-agent',
+  )?.[1];
   if (agent) process.env.BU_CDP_USER_AGENT = agent;
 }
 Object.assign(realm, {
@@ -352,7 +365,7 @@ Object.assign(realm, {
       if (!['http:', 'https:', 'ws:', 'wss:'].includes(new URL(endpoint).protocol))
         throw new Error('reconnect(endpoint) needs an HTTP(S) or WebSocket CDP endpoint.');
       config.endpoint = endpoint;
-      if (config.browserCodeSession) process.env.BU_CDP_WS = endpoint;
+      if (config.browserCodeSession) await exportEndpoint(endpoint);
       targetId = undefined;
       send({ type: 'endpoint', endpoint });
     }
