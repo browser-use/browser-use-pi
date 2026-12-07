@@ -159,6 +159,140 @@ async function search(query: string, options: { num_results?: number; category?:
       : [];
   return { ...parsed, results };
 }
+/**
+ * BrowserCode's browser_execute `session`, for code written against it: session.Page.navigate(...),
+ * use(targetId), waitFor, onEvent and onCallResult over this worker's connection. Until use() picks
+ * a target, page commands go to the agent's current page, as BrowserCode attaches it at start.
+ */
+function browserCodeSession() {
+  type Listener = (method: string, params: unknown, sessionId?: string) => void;
+  type ResultListener = (method: string, params: unknown, result: unknown) => void;
+  let active: string | undefined;
+  let tapped: CDP | undefined;
+  const events = new Set<Listener>();
+  const results = new Set<ResultListener>();
+  const browserLevel = (method: string) => /^(Browser|Target)\./.test(method);
+  // reconnect() replaces the connection, so the tap moves to the current one on next use.
+  const tap = () => {
+    if (tapped === browser) return;
+    tapped = browser;
+    const previous = browser.observeEvent;
+    browser.observeEvent = (method, params, sessionId) => {
+      previous?.(method, params, sessionId);
+      for (const listener of [...events])
+        try {
+          listener(method, params, sessionId);
+        } catch {}
+    };
+  };
+  const call = async (method: string, params: unknown = {}) => {
+    tap();
+    const result =
+      active || browserLevel(method)
+        ? await browser.send(
+            method as never,
+            params as never,
+            browserLevel(method) ? undefined : active,
+          )
+        : await (Reflect.get(realm, 'page') as Page).cdp(method as never, params as never);
+    for (const listener of [...results])
+      try {
+        listener(method, params, result);
+      } catch {}
+    return result;
+  };
+  const domain = (name: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_target, command) =>
+          typeof command === 'string' && command !== 'then'
+            ? (params?: unknown) => call(`${name}.${command}`, params)
+            : undefined,
+      },
+    );
+  const domains = new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        typeof name === 'string' && /^[A-Z]/.test(name) ? domain(name) : undefined,
+    },
+  );
+  const session = {
+    domains,
+    _call: call,
+    /** Stays on the current browser; { wsUrl } moves to another one, as reconnect(wsUrl) does. */
+    async connect(options: { wsUrl?: string } = {}) {
+      if (options.wsUrl && options.wsUrl !== config.endpoint)
+        await (Reflect.get(realm, 'reconnect') as (endpoint: string) => Promise<string>)(
+          options.wsUrl,
+        );
+      active = undefined;
+    },
+    isConnected: () => true,
+    close() {
+      active = undefined;
+    },
+    async use(targetId: string) {
+      const { sessionId } = (await call('Target.attachToTarget', { targetId, flatten: true })) as {
+        sessionId: string;
+      };
+      active = sessionId;
+      return sessionId;
+    },
+    setActiveSession(sessionId: string | undefined) {
+      active = sessionId;
+    },
+    getActiveSession() {
+      return active ?? ((Reflect.get(realm, 'page') as Page).sessionId || undefined);
+    },
+    onEvent(listener: Listener) {
+      tap();
+      events.add(listener);
+      return () => void events.delete(listener);
+    },
+    onCallResult(listener: ResultListener) {
+      results.add(listener);
+      return () => void results.delete(listener);
+    },
+    waitFor(
+      method: string,
+      options: { predicate?: (params: unknown) => boolean; timeoutMs?: number } = {},
+    ) {
+      const waiting = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          stop();
+          reject(new Error(`Timeout waiting for ${method}`));
+        }, options.timeoutMs ?? 30_000);
+        const stop = session.onEvent((name, params) => {
+          if (name !== method) return;
+          try {
+            if (options.predicate && !options.predicate(params)) return;
+          } catch (error) {
+            clearTimeout(timer);
+            stop();
+            reject(error);
+            return;
+          }
+          clearTimeout(timer);
+          stop();
+          resolve(params);
+        });
+      });
+      // A waiter registered before an action and never awaited must not reject unhandled.
+      waiting.catch(() => {});
+      return waiting;
+    },
+  };
+  return new Proxy(session, {
+    get: (target, key) => (key in target ? Reflect.get(target, key) : Reflect.get(domains, key)),
+  });
+}
+if (config.browserCodeSession) {
+  process.env.BU_CDP_WS = config.endpoint;
+  const agent = config.cdpHeaders?.['User-Agent'];
+  if (agent) process.env.BU_CDP_USER_AGENT = agent;
+}
 Object.assign(realm, {
   global: realm, // Node's global alias refers to this REPL realm, not the worker host.
   // Reject values JSON would silently drop or change. Dates/toJSON use normal JSON semantics.
@@ -198,6 +332,7 @@ Object.assign(realm, {
   page,
   ...(bu ? { bu } : {}),
   ...(webSearch ? { search } : {}),
+  ...(config.browserCodeSession ? { session: browserCodeSession() } : {}),
   workspace: config.workspace,
   async reconnect(endpoint?: string) {
     let targetId: string | undefined = (Reflect.get(realm, 'page') as Page)?.targetId;
@@ -207,6 +342,7 @@ Object.assign(realm, {
       if (!['http:', 'https:', 'ws:', 'wss:'].includes(new URL(endpoint).protocol))
         throw new Error('reconnect(endpoint) needs an HTTP(S) or WebSocket CDP endpoint.');
       config.endpoint = endpoint;
+      if (config.browserCodeSession) process.env.BU_CDP_WS = endpoint;
       targetId = undefined;
       send({ type: 'endpoint', endpoint });
     }

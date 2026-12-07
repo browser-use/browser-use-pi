@@ -41,6 +41,7 @@ export interface WorkerConfig extends importPolicy {
   focusTab?: boolean;
   browserSwitching?: boolean;
   dedicatedBrowser?: boolean;
+  browserCodeSession?: boolean;
   operationTimeoutMs: number;
   maxOutputChars: number;
 }
