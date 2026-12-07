@@ -316,6 +316,45 @@ if (config.browserCodeSession) {
   )?.[1];
   if (agent) process.env.BU_CDP_USER_AGENT = agent;
 }
+// The VM already provides JavaScript intrinsics. Supply the host's Node and Web APIs.
+for (const name of [
+  'process',
+  'Buffer',
+  'URL',
+  'URLSearchParams',
+  'fetch',
+  'AbortController',
+  'AbortSignal',
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+  'queueMicrotask',
+  'structuredClone',
+  'TextEncoder',
+  'TextDecoder',
+  'crypto',
+  'performance',
+  'atob',
+  'btoa',
+  'Headers',
+  'Request',
+  'Response',
+  'FormData',
+  'Blob',
+  'File',
+  'WebSocket',
+  'setImmediate',
+  'clearImmediate',
+  'EventTarget',
+  'Event',
+  'DOMException',
+  'BroadcastChannel',
+  'MessageChannel',
+] as const) {
+  const value = globalThis[name];
+  if (value !== undefined) Reflect.set(realm, name, value);
+}
 Object.assign(realm, {
   global: realm, // Node's global alias refers to this REPL realm, not the worker host.
   // Reject values JSON would silently drop or change. Dates/toJSON use normal JSON semantics.
@@ -335,21 +374,6 @@ Object.assign(realm, {
       throw new Error('Result exceeds 16 MB; save an artifact and return its path.');
     return json;
   },
-  process,
-  Buffer,
-  URL,
-  URLSearchParams,
-  fetch,
-  AbortController,
-  AbortSignal,
-  setTimeout,
-  clearTimeout,
-  setInterval,
-  clearInterval,
-  queueMicrotask,
-  structuredClone,
-  TextEncoder,
-  TextDecoder,
   browser,
   tabs,
   page,
