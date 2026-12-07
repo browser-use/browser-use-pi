@@ -355,7 +355,24 @@ Object.assign(realm, {
   page,
   ...(bu ? { bu } : {}),
   ...(webSearch ? { search } : {}),
-  ...(config.browserCodeSession ? { session: browserCodeSession() } : {}),
+  // BrowserCode cells run in plain Node, so code written for them calls Node's web globals without importing them.
+  ...(config.browserCodeSession
+    ? {
+        session: browserCodeSession(),
+        crypto: globalThis.crypto,
+        performance,
+        atob,
+        btoa,
+        Headers,
+        Request,
+        Response,
+        FormData,
+        Blob,
+        WebSocket,
+        setImmediate,
+        clearImmediate,
+      }
+    : {}),
   workspace: config.workspace,
   async reconnect(endpoint?: string) {
     let targetId: string | undefined = (Reflect.get(realm, 'page') as Page)?.targetId;
