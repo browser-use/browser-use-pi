@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { Session, type Runtime } from 'node:inspector';
 import { createRequire } from 'node:module';
-import { createContext, constants } from 'node:vm';
+import { createContext, constants, runInContext } from 'node:vm';
 import { inspect } from 'node:util';
 import { readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
@@ -316,47 +316,9 @@ if (config.browserCodeSession) {
   )?.[1];
   if (agent) process.env.BU_CDP_USER_AGENT = agent;
 }
-// The VM already provides JavaScript intrinsics. Supply the host's Node and Web APIs.
-for (const name of [
-  'process',
-  'Buffer',
-  'URL',
-  'URLSearchParams',
-  'fetch',
-  'AbortController',
-  'AbortSignal',
-  'setTimeout',
-  'clearTimeout',
-  'setInterval',
-  'clearInterval',
-  'queueMicrotask',
-  'structuredClone',
-  'TextEncoder',
-  'TextDecoder',
-  'crypto',
-  'performance',
-  'atob',
-  'btoa',
-  'Headers',
-  'Request',
-  'Response',
-  'FormData',
-  'Blob',
-  'File',
-  'WebSocket',
-  'setImmediate',
-  'clearImmediate',
-  'EventTarget',
-  'Event',
-  'DOMException',
-  'BroadcastChannel',
-  'MessageChannel',
-] as const) {
-  const value = globalThis[name];
-  if (value !== undefined) Reflect.set(realm, name, value);
-}
 Object.assign(realm, {
   global: realm, // Node's global alias refers to this REPL realm, not the worker host.
+  process, // The cell already has access to its dedicated worker's process.
   // Reject values JSON would silently drop or change. Dates/toJSON use normal JSON semantics.
   __serializeResult(value: unknown) {
     const json = JSON.stringify(value, (_key, item: unknown) => {
@@ -502,6 +464,15 @@ Object.assign(realm, {
     return path;
   },
 });
+// The dedicated Node worker starts without inherited preloads. Fill gaps in the cell's
+// own globals with Node's built-ins, excluding host module bindings and disk-backed storage.
+// Objects from forwarded APIs can belong to the worker realm, as with fetch and Buffer.
+const excludedGlobals = new Set(['module', 'exports', '__filename', '__dirname', 'localStorage']);
+const cellGlobals = new Set<string>(runInContext('Object.getOwnPropertyNames(globalThis)', realm));
+for (const name of Object.getOwnPropertyNames(globalThis)) {
+  if (cellGlobals.has(name) || excludedGlobals.has(name)) continue;
+  Reflect.set(realm, name, Reflect.get(globalThis, name));
+}
 function observe() {
   if (config.recording)
     browser.observeCommand = (method, raw, sessionId) => {
