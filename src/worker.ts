@@ -164,15 +164,17 @@ async function search(query: string, options: { num_results?: number; category?:
  * use(targetId), waitFor, onEvent and onCallResult over this worker's connection. Until use() picks
  * a target, page commands go to the agent's current page, as BrowserCode attaches it at start.
  */
+/** Set by browserCodeSession: reconnect() calls it once the new connection is in place. */
+let sessionMoved: (() => void) | undefined;
 function browserCodeSession() {
   type Listener = (method: string, params: unknown, sessionId?: string) => void;
   type ResultListener = (method: string, params: unknown, result: unknown) => void;
   let active: string | undefined;
+  let connected = true;
   let tapped: CDP | undefined;
   const events = new Set<Listener>();
   const results = new Set<ResultListener>();
   const browserLevel = (method: string) => /^(Browser|Target)\./.test(method);
-  // reconnect() replaces the connection, so the tap moves to the current one on next use.
   const tap = () => {
     if (tapped === browser) return;
     tapped = browser;
@@ -185,7 +187,13 @@ function browserCodeSession() {
         } catch {}
     };
   };
+  // Session ids belong to one connection: after reconnect() page commands follow the agent's page again.
+  sessionMoved = () => {
+    active = undefined;
+    tap();
+  };
   const call = async (method: string, params: unknown = {}) => {
+    if (!connected) throw new Error('Not connected. Call session.connect(...) first.');
     tap();
     const result =
       active || browserLevel(method)
@@ -227,10 +235,12 @@ function browserCodeSession() {
         await (Reflect.get(realm, 'reconnect') as (endpoint: string) => Promise<string>)(
           options.wsUrl,
         );
-      active = undefined;
+      connected = true;
     },
-    isConnected: () => true,
+    isConnected: () => connected,
+    /** Detaches this session only: the agent's own connection stays open. */
     close() {
+      connected = false;
       active = undefined;
     },
     async use(targetId: string) {
@@ -359,6 +369,7 @@ Object.assign(realm, {
     tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
     Object.assign(realm, { browser, tabs, page: deferredPage(targetId) });
     observe();
+    sessionMoved?.();
     return 'Connection reset. Inspect the page; no browser action was replayed. Reacquire other page/frame handles.';
   },
   async fillSecret(
