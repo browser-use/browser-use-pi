@@ -7,7 +7,7 @@ import { readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { CDP } from './cdp.js';
+import { CDP, webSocketEndpoint } from './cdp.js';
 import { Page, Tabs } from './page.js';
 import type { Image, WorkerConfig, WorkerRequest, WorkerResponse } from './protocol.js';
 import { installDomainPolicy, fillSecret } from './policy.js';
@@ -159,6 +159,163 @@ async function search(query: string, options: { num_results?: number; category?:
       : [];
   return { ...parsed, results };
 }
+/**
+ * BrowserCode's browser_execute `session`, for code written against it: session.Page.navigate(...),
+ * use(targetId), waitFor, onEvent and onCallResult over this worker's connection. Until use() picks
+ * a target, page commands go to the agent's current page, as BrowserCode attaches it at start.
+ */
+/** Set by browserCodeSession: reconnect() calls it once the new connection is in place. */
+let sessionMoved: (() => void) | undefined;
+function browserCodeSession() {
+  type Listener = (method: string, params: unknown, sessionId?: string) => void;
+  type ResultListener = (method: string, params: unknown, result: unknown) => void;
+  let active: string | undefined;
+  let connected = true;
+  let tapped: CDP | undefined;
+  const events = new Set<Listener>();
+  const results = new Set<ResultListener>();
+  const browserLevel = (method: string) => /^(Browser|Target)\./.test(method);
+  const tap = () => {
+    if (tapped === browser) return;
+    tapped = browser;
+    const previous = browser.observeEvent;
+    browser.observeEvent = (method, params, sessionId) => {
+      previous?.(method, params, sessionId);
+      for (const listener of [...events])
+        try {
+          listener(method, params, sessionId);
+        } catch {}
+    };
+  };
+  // Session ids belong to one connection: after reconnect() page commands follow the agent's page again.
+  sessionMoved = () => {
+    active = undefined;
+    tap();
+  };
+  const call = async (method: string, params: unknown = {}) => {
+    if (!connected) throw new Error('Not connected. Call session.connect(...) first.');
+    tap();
+    const result =
+      active || browserLevel(method)
+        ? await browser.send(
+            method as never,
+            params as never,
+            browserLevel(method) ? undefined : active,
+          )
+        : await (Reflect.get(realm, 'page') as Page).cdp(method as never, params as never);
+    for (const listener of [...results])
+      try {
+        listener(method, params, result);
+      } catch {}
+    return result;
+  };
+  const domain = (name: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_target, command) =>
+          typeof command === 'string' && command !== 'then'
+            ? (params?: unknown) => call(`${name}.${command}`, params)
+            : undefined,
+      },
+    );
+  const domains = new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        typeof name === 'string' && /^[A-Z]/.test(name) ? domain(name) : undefined,
+    },
+  );
+  const session = {
+    domains,
+    _call: call,
+    /** Stays on the current browser; { wsUrl } moves to another one, as reconnect(wsUrl) does. */
+    async connect(options: { wsUrl?: string } = {}) {
+      if (options.wsUrl && options.wsUrl !== config.endpoint)
+        await (Reflect.get(realm, 'reconnect') as (endpoint: string) => Promise<string>)(
+          options.wsUrl,
+        );
+      connected = true;
+    },
+    isConnected: () => connected,
+    /** Detaches this session only: the agent's own connection stays open. */
+    close() {
+      connected = false;
+      active = undefined;
+    },
+    async use(targetId: string) {
+      const { sessionId } = (await call('Target.attachToTarget', { targetId, flatten: true })) as {
+        sessionId: string;
+      };
+      active = sessionId;
+      return sessionId;
+    },
+    setActiveSession(sessionId: string | undefined) {
+      active = sessionId;
+    },
+    getActiveSession() {
+      return active ?? ((Reflect.get(realm, 'page') as Page).sessionId || undefined);
+    },
+    onEvent(listener: Listener) {
+      tap();
+      events.add(listener);
+      return () => void events.delete(listener);
+    },
+    onCallResult(listener: ResultListener) {
+      results.add(listener);
+      return () => void results.delete(listener);
+    },
+    waitFor(
+      method: string,
+      options: { predicate?: (params: unknown) => boolean; timeoutMs?: number } = {},
+      ...rest: never[]
+    ) {
+      // As on BrowserCode, the old positional shapes fail loudly instead of dropping the predicate or timeout.
+      if (typeof options === 'function' || rest.length > 0)
+        throw new TypeError(
+          'waitFor(method, { predicate, timeoutMs }) — pass the predicate and timeout in the options object',
+        );
+      const waiting = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          stop();
+          reject(new Error(`Timeout waiting for ${method}`));
+        }, options.timeoutMs ?? 30_000);
+        const stop = session.onEvent((name, params) => {
+          if (name !== method) return;
+          try {
+            if (options.predicate && !options.predicate(params)) return;
+          } catch (error) {
+            clearTimeout(timer);
+            stop();
+            reject(error);
+            return;
+          }
+          clearTimeout(timer);
+          stop();
+          resolve(params);
+        });
+      });
+      // A waiter registered before an action and never awaited must not reject unhandled.
+      waiting.catch(() => {});
+      return waiting;
+    },
+  };
+  return new Proxy(session, {
+    get: (target, key) => (key in target ? Reflect.get(target, key) : Reflect.get(domains, key)),
+  });
+}
+/** BU_CDP_WS holds a WebSocket URL, as on BrowserCode; a failed discovery swaps the scheme. */
+async function exportEndpoint(endpoint: string) {
+  const url = await webSocketEndpoint(endpoint, config.cdpHeaders, 5_000).catch(() => '');
+  process.env.BU_CDP_WS = /^wss?:\/\//.test(url) ? url : endpoint.replace(/^http/, 'ws');
+}
+if (config.browserCodeSession) {
+  await exportEndpoint(config.endpoint);
+  const agent = Object.entries(config.cdpHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === 'user-agent',
+  )?.[1];
+  if (agent) process.env.BU_CDP_USER_AGENT = agent;
+}
 Object.assign(realm, {
   global: realm, // Node's global alias refers to this REPL realm, not the worker host.
   // Reject values JSON would silently drop or change. Dates/toJSON use normal JSON semantics.
@@ -198,6 +355,7 @@ Object.assign(realm, {
   page,
   ...(bu ? { bu } : {}),
   ...(webSearch ? { search } : {}),
+  ...(config.browserCodeSession ? { session: browserCodeSession() } : {}),
   workspace: config.workspace,
   async reconnect(endpoint?: string) {
     let targetId: string | undefined = (Reflect.get(realm, 'page') as Page)?.targetId;
@@ -207,6 +365,7 @@ Object.assign(realm, {
       if (!['http:', 'https:', 'ws:', 'wss:'].includes(new URL(endpoint).protocol))
         throw new Error('reconnect(endpoint) needs an HTTP(S) or WebSocket CDP endpoint.');
       config.endpoint = endpoint;
+      if (config.browserCodeSession) await exportEndpoint(endpoint);
       targetId = undefined;
       send({ type: 'endpoint', endpoint });
     }
@@ -223,6 +382,7 @@ Object.assign(realm, {
     tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
     Object.assign(realm, { browser, tabs, page: deferredPage(targetId) });
     observe();
+    sessionMoved?.();
     return 'Connection reset. Inspect the page; no browser action was replayed. Reacquire other page/frame handles.';
   },
   async fillSecret(

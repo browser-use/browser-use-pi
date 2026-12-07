@@ -42,6 +42,8 @@ export interface BrowserUseOptions extends DomainOptions {
   shellTimeoutMs?: number;
   /** Let the agent move to another browser with reconnect(cdpUrl), e.g. one the host provisioned. */
   browserSwitching?: boolean;
+  /** Give JavaScript cells BrowserCode's `session` (browser_execute's CDP Session) and BU_CDP_WS (plus BU_CDP_USER_AGENT when cdpHeaders sets one) in process.env, for code written against BrowserCode. */
+  browserCodeSession?: boolean;
   /** The browser is the agent's alone (e.g. a host-provisioned cloud browser): its empty tab is taken over instead of opening another. */
   dedicatedBrowser?: boolean;
   /** Activate the tab the agent drives after each cell, for hosts that act on the focused tab. */
