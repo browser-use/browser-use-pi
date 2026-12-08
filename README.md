@@ -2,7 +2,7 @@
 
 # Browser Use Pi
 
-**Browser Use, built on Pi Mono. In TypeScript.**
+**Stealth browser infrastructure for AI agents.** Browser Use, built on Pi Mono. In TypeScript.
 
 Pi Mono + a persistent V8 REPL + raw CDP. The agent writes JavaScript, controls Chrome, and builds the helpers it needs as it goes.
 

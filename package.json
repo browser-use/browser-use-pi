@@ -1,7 +1,7 @@
 {
   "name": "@browser_use/pi",
-  "version": "0.2.0",
-  "description": "Browser Use, built on Pi. Persistent V8 REPL + raw CDP, in TypeScript.",
+  "version": "0.2.1",
+  "description": "Stealth browser infrastructure for AI agents: the Browser Use agent in TypeScript",
   "type": "module",
   "license": "MIT",
   "engines": {
