@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { Session, type Runtime } from 'node:inspector';
 import { createRequire } from 'node:module';
-import { createContext, constants, runInContext } from 'node:vm';
+import { createContext, constants } from 'node:vm';
 import { inspect } from 'node:util';
 import { readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
@@ -318,7 +318,6 @@ if (config.browserCodeSession) {
 }
 Object.assign(realm, {
   global: realm, // Node's global alias refers to this REPL realm, not the worker host.
-  process, // The cell already has access to its dedicated worker's process.
   // Reject values JSON would silently drop or change. Dates/toJSON use normal JSON semantics.
   __serializeResult(value: unknown) {
     const json = JSON.stringify(value, (_key, item: unknown) => {
@@ -336,12 +335,56 @@ Object.assign(realm, {
       throw new Error('Result exceeds 16 MB; save an artifact and return its path.');
     return json;
   },
+  process,
+  Buffer,
+  URL,
+  URLSearchParams,
+  fetch,
+  AbortController,
+  AbortSignal,
+  setTimeout,
+  clearTimeout,
+  setInterval,
+  clearInterval,
+  queueMicrotask,
+  structuredClone,
+  TextEncoder,
+  TextDecoder,
   browser,
   tabs,
   page,
   ...(bu ? { bu } : {}),
   ...(webSearch ? { search } : {}),
-  ...(config.browserCodeSession ? { session: browserCodeSession() } : {}),
+  // BrowserCode cells run in plain Node, so code written for them calls Node's web globals without importing them.
+  ...(config.browserCodeSession
+    ? {
+        session: browserCodeSession(),
+        crypto: globalThis.crypto,
+        performance,
+        atob,
+        btoa,
+        Headers,
+        Request,
+        Response,
+        FormData,
+        Blob,
+        File,
+        WebSocket,
+        setImmediate,
+        clearImmediate,
+        ReadableStream,
+        WritableStream,
+        TransformStream,
+        TextEncoderStream,
+        TextDecoderStream,
+        CompressionStream,
+        DecompressionStream,
+        navigator,
+        EventTarget,
+        Event,
+        DOMException,
+      }
+    : {}),
   workspace: config.workspace,
   async reconnect(endpoint?: string) {
     let targetId: string | undefined = (Reflect.get(realm, 'page') as Page)?.targetId;
@@ -464,15 +507,6 @@ Object.assign(realm, {
     return path;
   },
 });
-// The dedicated Node worker starts without inherited preloads. Fill gaps in the cell's
-// own globals with Node's built-ins, excluding host module bindings and disk-backed storage.
-// Objects from forwarded APIs can belong to the worker realm, as with fetch and Buffer.
-const excludedGlobals = new Set(['module', 'exports', '__filename', '__dirname', 'localStorage']);
-const cellGlobals = new Set<string>(runInContext('Object.getOwnPropertyNames(globalThis)', realm));
-for (const name of Object.getOwnPropertyNames(globalThis)) {
-  if (cellGlobals.has(name) || excludedGlobals.has(name)) continue;
-  Reflect.set(realm, name, Reflect.get(globalThis, name));
-}
 function observe() {
   if (config.recording)
     browser.observeCommand = (method, raw, sessionId) => {
