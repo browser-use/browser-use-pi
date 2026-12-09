@@ -39,7 +39,12 @@ export function gatewayModel(id: string, upstream?: Model<Api>): Model<'openai-r
     contextWindow: base?.contextWindow ?? 272_000,
     maxTokens: base?.maxTokens ?? 128_000,
     ...(base?.thinkingLevelMap ? { thinkingLevelMap: base.thinkingLevelMap } : {}),
-    compat: { ...base?.compat, supportsAdditionalTools: false, supportsToolSearch: false },
+    compat: {
+      ...base?.compat,
+      supportsAdditionalTools: false,
+      supportsToolSearch: false,
+      supportsMidConvoEffort: false,
+    },
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   } as Model<'openai-responses'>;
 }
