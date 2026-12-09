@@ -30,6 +30,24 @@ export const dialogOpen = (dialog: Dialog) =>
   );
 
 /** Explicit commands and one-shot events over one flattened CDP WebSocket. No proxies. */
+/** The WebSocket URL of a CDP endpoint; an HTTP(S) endpoint is asked through /json/version. */
+export async function webSocketEndpoint(
+  endpoint: string,
+  headers: Record<string, string> | undefined,
+  timeoutMs: number,
+): Promise<string> {
+  const url = new URL(endpoint);
+  if (url.protocol === 'ws:' || url.protocol === 'wss:') return endpoint;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:')
+    throw new Error('Unsupported CDP endpoint protocol.');
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/json/version`;
+  const response = await fetch(url, {
+    ...(headers ? { headers } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`CDP discovery failed (${response.status}).`);
+  return ((await response.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+}
 export class CDP {
   private nextId = 0;
   // Shared with the lazy connection. Observation follows protocol sessions, not JS variable names.
@@ -167,17 +185,7 @@ export class CDP {
     positiveInteger('timeoutMs', timeoutMs);
     // A cold cloud browser can take seconds to answer; that must not fail a short operation timeout.
     const connectMs = Math.max(timeoutMs, 15_000);
-    const url = new URL(endpoint);
-    if (url.protocol === 'http:' || url.protocol === 'https:') {
-      url.pathname = `${url.pathname.replace(/\/$/, '')}/json/version`;
-      const response = await fetch(url, {
-        ...(headers ? { headers } : {}),
-        signal: AbortSignal.timeout(connectMs),
-      });
-      if (!response.ok) throw new Error(`CDP discovery failed (${response.status}).`);
-      endpoint = ((await response.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
-    } else if (!['ws:', 'wss:'].includes(url.protocol))
-      throw new Error('Unsupported CDP endpoint protocol.');
+    endpoint = await webSocketEndpoint(endpoint, headers, connectMs);
     // Node and Bun read headers from this argument, but the DOM types declare only protocols.
     const socket = new WebSocket(endpoint, headers && ({ headers } as unknown as string[]));
     const connection = new CDP(socket, timeoutMs);
