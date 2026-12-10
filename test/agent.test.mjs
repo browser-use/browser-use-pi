@@ -50,6 +50,55 @@ async function session(responses, config = {}, fauxOptions = {}) {
 const call = (name, args) =>
   fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' });
 
+test('the system prompt shares a prefix through the host instructions across runs', async (t) => {
+  const instructions = 'Host instructions: verify the result against the source.';
+  async function capture(secretName) {
+    let prompt;
+    const s = await session(
+      [
+        (context) => {
+          prompt = getCurrentSystemPrompt(context.messages);
+          return call('finish', { result: 'done' });
+        },
+      ],
+      {
+        browser: { kind: 'pending' },
+        instructions,
+        sensitiveData: {
+          [secretName]: { value: 'fixture-secret-value', domains: ['example.com'] },
+        },
+      },
+    );
+    t.after(() => s.close());
+    const result = await s.agent.run('Finish');
+    assert.equal(result.status, 'completed', result.error);
+    const instructionsStart = prompt.indexOf(instructions);
+    assert.ok(instructionsStart >= 0, 'The system prompt must include the host instructions.');
+    const prefixEnd = instructionsStart + instructions.length;
+    return {
+      prefix: prompt.slice(0, prefixEnd),
+      suffix: prompt.slice(prefixEnd),
+      workspace: s.agent.workspace,
+      eventsPath: result.eventsPath,
+      secretName,
+    };
+  }
+
+  const first = await capture('first_login');
+  const second = await capture('second_login');
+  assert.ok(first.prefix === second.prefix, 'The prefix through the host instructions must match.');
+  assert.notEqual(first.workspace, second.workspace);
+  for (const { suffix, workspace, eventsPath, secretName } of [first, second]) {
+    assert.ok(suffix.includes(`Workspace directory (JSON string): ${JSON.stringify(workspace)}`));
+    assert.ok(
+      eventsPath && suffix.includes(`Run journal (JSON path): ${JSON.stringify(eventsPath)}`),
+    );
+    assert.ok(
+      suffix.includes(`Named secrets (values withheld): {"${secretName}":["example.com"]}`),
+    );
+  }
+});
+
 test('Pi loop reads a real browser and returns schema-validated data with events', async () => {
   const s = await session([
     call('javascript', {
