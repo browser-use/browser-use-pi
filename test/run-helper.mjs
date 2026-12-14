@@ -18,7 +18,7 @@ export const text = (value) => fauxAssistantMessage(value);
 /** Runs a task against scripted responses. Returns the result, every request context and the workspace. */
 export async function scripted(
   responses,
-  { schema = Type.String(), options = {}, config = {}, runtime = {}, setup } = {},
+  { schema = Type.String(), options = {}, config = {}, runtime = {}, setup, model = {} } = {},
 ) {
   const workspace = await mkdtemp(join(tmpdir(), 'bu-parity-'));
   try {
@@ -47,7 +47,7 @@ export async function scripted(
         },
         ...runtime,
       },
-      { ...faux.getModel(), contextWindow: 250000 },
+      { ...faux.getModel(), contextWindow: 250000, ...model },
       { ...config, streamFn },
       workspace,
       'task',

@@ -56,6 +56,23 @@ test('Retry-After never runs into the delivery turn', async () => {
   assert.ok(wait < 1600, `waited ${wait} ms`);
 });
 
+test('Google models get no custom fetch, which their pi-ai adapters refuse', async () => {
+  for (const api of ['google-generative-ai', 'google-vertex', 'openai-responses']) {
+    let fetchPassed;
+    const { result } = await scripted([], {
+      model: { api },
+      config: {
+        streamFn: async (_model, _context, settings) => {
+          fetchPassed = settings?.fetch !== undefined;
+          return done(call('finish', { result: 'ok' }));
+        },
+      },
+    });
+    assert.equal(result.status, 'completed');
+    assert.equal(fetchPassed, !api.startsWith('google'), api);
+  }
+});
+
 test('the provider retry is used once per run', async () => {
   const code = 'upstream_stream_failed: The upstream stream failed.';
   const { result } = await scripted([

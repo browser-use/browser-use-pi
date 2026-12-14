@@ -468,11 +468,19 @@ export async function runAgent(
         return config.streamFn(selected, redact(request, config.redact ?? []), {
           ...settings,
           // The provider's Retry-After for the one provider retry; pi-ai keeps response headers of failures to itself.
-          fetch: async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-            const response = await base(input, init);
-            if (!response.ok) retryAfterMs = retryAfter(response.headers);
-            return response;
-          },
+          // pi-ai's Google adapters refuse a custom fetch, so Google models retry without Retry-After.
+          ...(selected.api.startsWith('google')
+            ? {}
+            : {
+                fetch: async (
+                  input: Parameters<typeof fetch>[0],
+                  init?: Parameters<typeof fetch>[1],
+                ) => {
+                  const response = await base(input, init);
+                  if (!response.ok) retryAfterMs = retryAfter(response.headers);
+                  return response;
+                },
+              }),
           maxTokens: Math.min(selected.maxTokens, 32768, Math.floor(selected.contextWindow * 0.15)),
           ...(delivering() && keepTools ? { toolChoice: deliveryChoice } : {}),
         });
