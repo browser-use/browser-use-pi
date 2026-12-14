@@ -206,6 +206,7 @@ const CREATE_KEYS = new Set([
   'focusTab',
   'browserSwitching',
   'dedicatedBrowser',
+  'browserCodeSession',
   'shellTimeoutMs',
   'tools',
   'apiKey',

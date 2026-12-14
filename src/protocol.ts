@@ -55,6 +55,7 @@ export interface WorkerConfig extends importPolicy {
   captchaSolver?: false;
   /** Browser.cloud: uploadFile() sends bytes at once instead of trying a local path first. */
   browserKind?: 'cloud';
+  browserCodeSession?: boolean;
   operationTimeoutMs: number;
   maxOutputChars: number;
 }

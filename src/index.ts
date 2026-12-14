@@ -112,6 +112,8 @@ export class BrowserUse {
       throw new Error('browserSwitching must be boolean.');
     if (options.dedicatedBrowser !== undefined && typeof options.dedicatedBrowser !== 'boolean')
       throw new Error('dedicatedBrowser must be boolean.');
+    if (options.browserCodeSession !== undefined && typeof options.browserCodeSession !== 'boolean')
+      throw new Error('browserCodeSession must be boolean.');
     if (options.focusTab !== undefined && typeof options.focusTab !== 'boolean')
       throw new Error('focusTab must be boolean.');
     if (
@@ -255,6 +257,7 @@ export class BrowserUse {
         ...(options.browser?.kind === 'cloud' && options.browser.captchaSolver === false
           ? { captchaSolver: false as const }
           : {}),
+        ...(options.browserCodeSession ? { browserCodeSession: true } : {}),
         workspace,
         ...(launchesBrowser(options.browser) ? { downloadPath: join(workspace, 'downloads') } : {}),
         operationTimeoutMs,
