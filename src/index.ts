@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, open, readdir, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { streamSimple as responsesStream } from '@earendil-works/pi-ai/api/openai-responses';
 import { randomUUID } from 'node:crypto';
@@ -226,7 +226,10 @@ export class BrowserUse {
     const stateDirectory = options.stateDirectory
       ? resolve(options.stateDirectory)
       : join(workspace, '.browser-use');
-    options = { ...options, stateDirectory };
+    // Outside the workspace, or the files() inventory would list history and journals as task files.
+    if (options.stateDirectory && !relative(workspace, stateDirectory).startsWith('..'))
+      throw new Error('stateDirectory must be outside the workspace.');
+    if (options.stateDirectory) options = { ...options, stateDirectory };
     const browser = await openBrowser(options.browser);
     const runtime = new BrowserRuntime(
       {
@@ -264,7 +267,7 @@ export class BrowserUse {
           : {}),
         ...(options.browserCodeSession ? { browserCodeSession: true } : {}),
         workspace,
-        stateDirectory,
+        ...(options.stateDirectory ? { stateDirectory } : {}),
         ...(launchesBrowser(options.browser) ? { downloadPath: join(workspace, 'downloads') } : {}),
         operationTimeoutMs,
         maxOutputChars,

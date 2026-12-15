@@ -577,3 +577,25 @@ test('stateDirectory keeps history and run logs outside the workspace', async ()
     await rm(state, { recursive: true, force: true });
   }
 });
+
+test('stateDirectory inside the workspace is refused', async () => {
+  const faux = fauxProvider({ tokensPerSecond: 1000000 });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const workspace = await mkdtemp(join(tmpdir(), 'bu-session-'));
+  try {
+    for (const stateDirectory of [workspace, join(workspace, 'state')])
+      await assert.rejects(
+        BrowserUse.create({
+          model: `${faux.getModel().provider}/${faux.getModel().id}`,
+          models,
+          workspace,
+          stateDirectory,
+          browser: { kind: 'pending' },
+        }),
+        /stateDirectory must be outside the workspace/,
+      );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
