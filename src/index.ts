@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, open, readdir, type FileHandle } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { streamSimple as responsesStream } from '@earendil-works/pi-ai/api/openai-responses';
 import { randomUUID } from 'node:crypto';
@@ -226,9 +226,13 @@ export class BrowserUse {
     const stateDirectory = options.stateDirectory
       ? resolve(options.stateDirectory)
       : join(workspace, '.browser-use');
-    // Outside the workspace, or the files() inventory would list history and journals as task files.
-    if (options.stateDirectory && !relative(workspace, stateDirectory).startsWith('..'))
-      throw new Error('stateDirectory must be outside the workspace.');
+    // Outside the workspace (after links), or the files() inventory would list history and journals as task files.
+    if (options.stateDirectory) {
+      await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+      const inside = relative(await realpath(workspace), await realpath(stateDirectory));
+      if (inside !== '..' && !inside.startsWith('..' + sep) && !isAbsolute(inside))
+        throw new Error('stateDirectory must be outside the workspace.');
+    }
     if (options.stateDirectory) options = { ...options, stateDirectory };
     const browser = await openBrowser(options.browser);
     const runtime = new BrowserRuntime(

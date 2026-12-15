@@ -584,7 +584,15 @@ test('stateDirectory inside the workspace is refused', async () => {
   models.setProvider(faux.provider);
   const workspace = await mkdtemp(join(tmpdir(), 'bu-session-'));
   try {
-    for (const stateDirectory of [workspace, join(workspace, 'state')])
+    const outside = await mkdtemp(join(tmpdir(), 'bu-link-'));
+    await mkdir(join(workspace, 'state'));
+    await symlink(join(workspace, 'state'), join(outside, 'link'));
+    for (const stateDirectory of [
+      workspace,
+      join(workspace, 'state'),
+      join(workspace, '..state'),
+      join(outside, 'link'),
+    ])
       await assert.rejects(
         BrowserUse.create({
           model: `${faux.getModel().provider}/${faux.getModel().id}`,
