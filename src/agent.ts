@@ -204,6 +204,7 @@ export async function runAgent(
     options.compaction !== false,
     config.redact ?? [],
     settings,
+    config.stateDirectory,
   );
   let completion: { output: unknown; text: string } | undefined;
   let stopped: StopReason | undefined;

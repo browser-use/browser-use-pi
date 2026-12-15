@@ -195,6 +195,7 @@ const CREATE_KEYS = new Set([
   'redact',
   'log',
   'historyFile',
+  'stateDirectory',
   'recording',
   'highlightActions',
   'allowedDomains',

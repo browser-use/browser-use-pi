@@ -2,7 +2,7 @@ import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core';
 import type { Api, Model, Usage } from '@earendil-works/pi-ai';
 import { estimateTokens, generateSummaryWithUsage } from '@earendil-works/pi-coding-agent';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { redact } from './history.js';
 import type { ContextSettings } from './types.js';
@@ -189,6 +189,7 @@ export class RunContext {
     private enabled: boolean,
     private secrets: string[] = [],
     private settings: ContextSettings = {},
+    private stateDirectory = join(workspace, '.browser-use'),
   ) {}
   private body(messages: AgentMessage[]): AgentMessage[] {
     const body = conversation(messages);
@@ -372,9 +373,11 @@ export class RunContext {
     }
     signal?.throwIfAborted();
     if (!summary.text.trim()) throw new Error('Compaction returned an empty checkpoint.');
-    const directory = join(this.workspace, '.browser-use', 'context');
-    const archivePath = join('.browser-use', 'context', randomUUID() + '.json');
-    const path = join(this.workspace, archivePath);
+    const directory = join(this.stateDirectory, 'context');
+    const path = join(directory, randomUUID() + '.json');
+    // Relative to the workspace when it is inside it, as the checkpoint text says; absolute otherwise.
+    const inside = relative(this.workspace, path);
+    const archivePath = inside.startsWith('..') || isAbsolute(inside) ? path : inside;
     const candidate: AgentMessage = {
       role: 'user',
       timestamp: Date.now(),

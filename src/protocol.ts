@@ -45,6 +45,8 @@ export interface WorkerConfig extends importPolicy {
   approveConnection?: boolean;
   cdpHeaders?: Record<string, string>;
   workspace: string;
+  /** The SDK's own files (BrowserUseOptions.stateDirectory, default workspace/.browser-use); cell output goes in its cells folder. */
+  stateDirectory?: string;
   /** A browser this SDK launched: where its downloads are saved (workspace/downloads). */
   downloadPath?: string;
   targetId?: string;

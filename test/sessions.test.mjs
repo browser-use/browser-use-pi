@@ -556,3 +556,54 @@ for (const blocked of [false, true]) {
     }
   });
 }
+
+test('stateDirectory keeps history and run logs outside the workspace', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'bu-state-'));
+  const f = await fixture([call('finish', { result: 'ok' })], {
+    stateDirectory: state,
+    browser: { kind: 'pending' },
+  });
+  try {
+    const result = await f.agent.run('state outside');
+    assert.equal(result.status, 'completed', result.error);
+    assert.equal(f.agent.stateDirectory, state);
+    assert.ok(result.historyPath.startsWith(join(state, 'runs') + '/'));
+    assert.ok(result.eventsPath.startsWith(join(state, 'runs') + '/'));
+    assert.equal(await f.agent.saveHistory(), join(state, 'session.json'));
+    assert.equal(JSON.parse(await readFile(join(state, 'session.json'), 'utf8')).version, 1);
+    assert.throws(() => statSync(join(f.agent.workspace, '.browser-use')), { code: 'ENOENT' });
+  } finally {
+    await f.close();
+    await rm(state, { recursive: true, force: true });
+  }
+});
+
+test('stateDirectory inside the workspace is refused', async () => {
+  const faux = fauxProvider({ tokensPerSecond: 1000000 });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const workspace = await mkdtemp(join(tmpdir(), 'bu-session-'));
+  try {
+    const outside = await mkdtemp(join(tmpdir(), 'bu-link-'));
+    await mkdir(join(workspace, 'state'));
+    await symlink(join(workspace, 'state'), join(outside, 'link'));
+    for (const stateDirectory of [
+      workspace,
+      join(workspace, 'state'),
+      join(workspace, '..state'),
+      join(outside, 'link'),
+    ])
+      await assert.rejects(
+        BrowserUse.create({
+          model: `${faux.getModel().provider}/${faux.getModel().id}`,
+          models,
+          workspace,
+          stateDirectory,
+          browser: { kind: 'pending' },
+        }),
+        /stateDirectory must be outside the workspace/,
+      );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
