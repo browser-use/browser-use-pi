@@ -328,3 +328,83 @@ test('write location checks resolve symlink escapes and keep concurrent write ob
     );
     assert(!(await readdir(root)).includes('aborted.md'));
   }));
+
+test('cell output goes to stateDirectory when it is set', () =>
+  workspace(async (path) => {
+    const state = join(path, '..', 'state-' + Date.now());
+    const runtime = new BrowserRuntime({
+      endpoint: 'ws://127.0.0.1:1',
+      workspace: path,
+      stateDirectory: state,
+      operationTimeoutMs: 50,
+      maxOutputChars: 100,
+    });
+    try {
+      await runtime.execute("console.log('cell')");
+      assert.equal((await readdir(join(state, 'cells'))).length, 1);
+      await assert.rejects(readdir(join(path, '.browser-use')), { code: 'ENOENT' });
+    } finally {
+      await runtime.close();
+      await rm(state, { recursive: true, force: true });
+    }
+  }));
+
+test('with stateDirectory outside the workspace, compaction archives there and names the absolute path', () =>
+  workspace(async (path) => {
+    const state = await mkdtemp(join(tmpdir(), 'bu-state-'));
+    const faux = fauxProvider({ tokensPerSecond: 1e6 });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses([fauxAssistantMessage('Continue the task.')]);
+    const ctx = new RunContext(
+      faux.getModel(),
+      models.streamSimple.bind(models),
+      path,
+      15000,
+      true,
+      [],
+      {},
+      state,
+    );
+    const messages = [{ role: 'user', content: 'Inspect.', timestamp: 1 }];
+    for (let i = 0; i < 8; i++) {
+      messages.push(
+        fauxAssistantMessage(
+          [
+            {
+              type: 'toolCall',
+              id: `t${i}`,
+              name: 'javascript',
+              arguments: { code: `inspect(${i})` },
+            },
+          ],
+          { stopReason: 'toolUse' },
+        ),
+      );
+      messages.push({
+        role: 'toolResult',
+        toolCallId: `t${i}`,
+        toolName: 'javascript',
+        content: [{ type: 'text', text: 'evidence '.repeat(400) }],
+        isError: false,
+        timestamp: i + 2,
+      });
+    }
+    try {
+      await ctx.prepare(messages, 'system');
+      const named = JSON.parse(
+        ctx
+          .project(messages)
+          .find(
+            (m) =>
+              typeof m.content === 'string' && m.content.startsWith('Conversation checkpoint:'),
+          )
+          .content.match(/^Evidence archive \(JSON path\): (.+)$/m)[1],
+      );
+      assert.equal(named, join(state, 'context', named.split('/').at(-1)));
+      assert.equal(JSON.parse(await readFile(named, 'utf8')).summary, 'Continue the task.');
+      await assert.rejects(readdir(join(path, '.browser-use')), { code: 'ENOENT' });
+    } finally {
+      await rm(state, { recursive: true, force: true });
+    }
+  }));

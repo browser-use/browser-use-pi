@@ -556,3 +556,24 @@ for (const blocked of [false, true]) {
     }
   });
 }
+
+test('stateDirectory keeps history and run logs outside the workspace', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'bu-state-'));
+  const f = await fixture([call('finish', { result: 'ok' })], {
+    stateDirectory: state,
+    browser: { kind: 'pending' },
+  });
+  try {
+    const result = await f.agent.run('state outside');
+    assert.equal(result.status, 'completed', result.error);
+    assert.equal(f.agent.stateDirectory, state);
+    assert.ok(result.historyPath.startsWith(join(state, 'runs') + '/'));
+    assert.ok(result.eventsPath.startsWith(join(state, 'runs') + '/'));
+    assert.equal(await f.agent.saveHistory(), join(state, 'session.json'));
+    assert.equal(JSON.parse(await readFile(join(state, 'session.json'), 'utf8')).version, 1);
+    assert.throws(() => statSync(join(f.agent.workspace, '.browser-use')), { code: 'ENOENT' });
+  } finally {
+    await f.close();
+    await rm(state, { recursive: true, force: true });
+  }
+});

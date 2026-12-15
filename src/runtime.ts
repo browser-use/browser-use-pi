@@ -263,7 +263,10 @@ export class BrowserRuntime {
     try {
       const worker = await this.start(signal, timeoutMs);
       if (signal?.aborted) throw new Error('Execution cancelled.');
-      const directory = join(this.config.workspace, '.browser-use', 'cells');
+      const directory = join(
+        this.config.stateDirectory ?? join(this.config.workspace, '.browser-use'),
+        'cells',
+      );
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const outputFile = join(directory, `${randomUUID()}.txt`);
       await writeFile(outputFile, '', { flag: 'wx', mode: 0o600 });

@@ -85,6 +85,7 @@ export class BrowserUse {
     private readonly runtime: BrowserRuntime,
     private readonly browser: Awaited<ReturnType<typeof openBrowser>>,
     readonly workspace: string,
+    readonly stateDirectory: string,
   ) {
     this.reportRun = telemetry(config.telemetry, config.browser);
   }
@@ -222,6 +223,10 @@ export class BrowserUse {
       ? resolve(options.workspace)
       : await mkdtemp(join(tmpdir(), 'browser-use-artifacts-'));
     await mkdir(workspace, { recursive: true });
+    const stateDirectory = options.stateDirectory
+      ? resolve(options.stateDirectory)
+      : join(workspace, '.browser-use');
+    options = { ...options, stateDirectory };
     const browser = await openBrowser(options.browser);
     const runtime = new BrowserRuntime(
       {
@@ -259,6 +264,7 @@ export class BrowserUse {
           : {}),
         ...(options.browserCodeSession ? { browserCodeSession: true } : {}),
         workspace,
+        stateDirectory,
         ...(launchesBrowser(options.browser) ? { downloadPath: join(workspace, 'downloads') } : {}),
         operationTimeoutMs,
         maxOutputChars,
@@ -279,7 +285,7 @@ export class BrowserUse {
           ? gatewayStream(baseStream, gatewayKey, { aliasEffort: options.reasoning === undefined })
           : baseStream,
     };
-    const instance = new BrowserUse(config, model, runtime, browser, workspace);
+    const instance = new BrowserUse(config, model, runtime, browser, workspace, stateDirectory);
     if (restored) {
       instance.messages = restored.messages;
       instance.totalUsage = restored.usage;
@@ -346,7 +352,7 @@ export class BrowserUse {
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal;
-    const directory = join(this.workspace, '.browser-use', 'runs');
+    const directory = join(this.stateDirectory, 'runs');
     const historyPath = join(directory, `${this.runId}.json`);
     const eventsPath = join(directory, `${this.runId}.jsonl`);
     let recorder: Recorder | undefined;
@@ -418,7 +424,7 @@ export class BrowserUse {
       if (unopened !== undefined) await stopJournal(unopened); // After run_start, so it stays first.
       if (this.config.recording && !signal.aborted) {
         recorder = new Recorder(
-          join(this.workspace, '.browser-use', 'recordings', this.runId),
+          join(this.stateDirectory, 'recordings', this.runId),
           task,
           typeof this.config.recording === 'object' ? this.config.recording : {},
         );
@@ -478,7 +484,7 @@ export class BrowserUse {
             for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'total'] as const)
               history.usage.cost[key] += usage.cost[key];
             await saveHistory(
-              join(this.workspace, '.browser-use', 'session.json'),
+              join(this.stateDirectory, 'session.json'),
               history,
               this.config.redact,
             );
@@ -525,7 +531,7 @@ export class BrowserUse {
       if (recoveryCheckpoint) {
         try {
           await saveHistory(
-            join(this.workspace, '.browser-use', 'session.json'),
+            join(this.stateDirectory, 'session.json'),
             this.history,
             this.config.redact,
           );
@@ -605,7 +611,7 @@ export class BrowserUse {
   files() {
     return workspaceFiles(this.workspace);
   }
-  async saveHistory(path = join(this.workspace, '.browser-use', 'session.json')) {
+  async saveHistory(path = join(this.stateDirectory, 'session.json')) {
     this.assertIdle();
     await saveHistory(path, this.history, this.config.redact);
     return path;

@@ -41,6 +41,8 @@ export interface BrowserUseOptions extends DomainOptions {
   cdpHeaders?: Record<string, string>;
   /** Persistent output directory. Defaults to a new OS temporary directory. */
   workspace?: string;
+  /** Where the SDK keeps its own files: history, run journals, recordings, cell output and context archives. Defaults to workspace/.browser-use. */
+  stateDirectory?: string;
   /** Supply a Pi collection for custom providers or freshly released model definitions. */
   models?: Models;
   reasoning?: ThinkingLevel;
