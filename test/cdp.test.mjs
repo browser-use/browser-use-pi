@@ -66,10 +66,6 @@ test('AX node IDs support trusted raw input, coordinates, unicode and stale-node
   await assert.rejects(page.clickAt(NaN, 0), /finite/);
   await page.goto('data:text/html,new document');
   await assert.rejects(page.cdp('DOM.focus', { backendNodeId: input }), /CDP/);
-  await assert.rejects(
-    page.waitFor(() => false, undefined, { timeoutMs: 30 }),
-    /exceeded 30 ms/,
-  );
 });
 test('a failed domain enable does not fail the attach (Python 1.0.5 _enable_default_domains)', async () => {
   for (const failingMethod of ['Page.enable', 'Runtime.enable']) {

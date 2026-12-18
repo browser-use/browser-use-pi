@@ -3,13 +3,12 @@ import { Session, type Runtime } from 'node:inspector';
 import { createRequire } from 'node:module';
 import { createContext, constants } from 'node:vm';
 import { inspect } from 'node:util';
-import { readFile, readdir, writeFile, rename, stat } from 'node:fs/promises';
+import { readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CDP, webSocketEndpoint } from './cdp.js';
 import { Page, Tabs } from './page.js';
-import { positiveInteger } from './protocol.js';
 import type { Image, WorkerConfig, WorkerRequest, WorkerResponse } from './protocol.js';
 import { CELL_INSPECT_OPTIONS } from './protocol.js';
 import { installDomainPolicy, fillSecret } from './policy.js';
@@ -18,7 +17,6 @@ import { actionHighlighter } from './highlight.js';
 import { imageDimensions, imageMimeType, prepareModelImages } from './images.js';
 import { AxHelpers } from './ax.js';
 import { CaptchaWatch, disableCaptchaSolver } from './captcha.js';
-import { uploadFile } from './upload.js';
 
 // IPC initialization keeps connection details out of argv and environment.
 process.on('disconnect', () => process.exit(0));
@@ -34,39 +32,7 @@ let browser = CDP.lazy(
 );
 installDomainPolicy(browser, config, (id) => send({ type: 'owned', targetId: id }));
 browser.nameDialogs = config.mode !== 'ultrafast';
-/** Downloads the browser announced, by guid; downloads() lists the finished ones (Python 1.0.5 cbaffd69a). */
-const downloadsSeen = new Map<string, { name: string; size?: number | undefined; done: boolean }>();
-function watchDownloads() {
-  const previous = browser.observeEvent;
-  browser.observeEvent = (method, raw, session) => {
-    previous?.(method, raw, session);
-    const event = raw as {
-      guid?: string;
-      suggestedFilename?: string;
-      state?: string;
-      receivedBytes?: number;
-      totalBytes?: number;
-    };
-    if (!event?.guid) return;
-    // Cloud browsers send both the Browser and the Page event for one download.
-    if (method === 'Browser.downloadWillBegin' || method === 'Page.downloadWillBegin') {
-      if (!downloadsSeen.has(event.guid))
-        downloadsSeen.set(event.guid, { name: event.suggestedFilename || event.guid, done: false });
-    } else if (
-      (method === 'Browser.downloadProgress' || method === 'Page.downloadProgress') &&
-      event.state === 'completed'
-    ) {
-      const entry = downloadsSeen.get(event.guid) ?? { name: event.guid, done: false };
-      downloadsSeen.set(event.guid, {
-        ...entry,
-        done: true,
-        size: event.receivedBytes || event.totalBytes,
-      });
-    }
-  };
-  // A browser this SDK launched saves downloads in workspace/downloads, set when the connection opens (never
-  // earlier: the browser stays untouched until the agent uses it). Others keep their own setting: the agent is
-  // told never to call Browser.setDownloadBehavior (Python's prompt).
+function configureConnection() {
   const downloadPath = config.downloadPath;
   const solverOff = config.captchaSolver === false;
   if (downloadPath || solverOff)
@@ -82,20 +48,8 @@ function watchDownloads() {
       if (solverOff) await disableCaptchaSolver(connection).catch(() => {});
     };
 }
-watchDownloads();
-/** The files the browser finished downloading so far: [{name, size}]. */
-async function downloads() {
-  const listed = new Map<string, number | undefined>();
-  for (const entry of downloadsSeen.values()) if (entry.done) listed.set(entry.name, entry.size);
-  if (config.downloadPath)
-    for (const name of await readdir(config.downloadPath).catch(() => [] as string[])) {
-      if (name.endsWith('.crdownload')) continue;
-      const info = await stat(join(config.downloadPath, name)).catch(() => undefined);
-      if (info?.isFile()) listed.set(name, info.size);
-    }
-  return [...listed].map(([name, size]) => ({ name, ...(size !== undefined ? { size } : {}) }));
-}
-let captcha = new CaptchaWatch(browser, { off: config.captchaSolver === false });
+configureConnection();
+let captcha = new CaptchaWatch(browser);
 let highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
 browser.aroundScreenshot = highlight?.hidden; // the model never sees the box
 let tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
@@ -124,7 +78,6 @@ function deferredPage(targetId?: string) {
 const page = deferredPage(config.targetId);
 let outputFile: string | undefined;
 let runId: string | undefined;
-let cellDeadline = Infinity;
 let output = '';
 let images: Image[] = [];
 let captureResponse: CDP['observeResponse'];
@@ -424,7 +377,6 @@ Object.assign(realm, {
   page,
   ...(bu ? { bu } : {}),
   ...(webSearch ? { search } : {}),
-  downloads,
   // BrowserCode cells run in plain Node, so code written for them calls Node's web globals without importing them.
   ...(config.browserCodeSession
     ? {
@@ -477,8 +429,8 @@ Object.assign(realm, {
     );
     installDomainPolicy(browser, config, (id) => send({ type: 'owned', targetId: id }));
     browser.nameDialogs = config.mode !== 'ultrafast';
-    watchDownloads();
-    captcha = new CaptchaWatch(browser, { off: config.captchaSolver === false });
+    configureConnection();
+    captcha = new CaptchaWatch(browser);
     highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
     browser.aroundScreenshot = highlight?.hidden;
     browser.observeResponse = captureResponse;
@@ -487,23 +439,6 @@ Object.assign(realm, {
     observe();
     sessionMoved?.();
     return 'Connection reset. Inspect the page; no browser action was replayed. Reacquire other page/frame handles.';
-  },
-  /** Browser Use Cloud's captcha solver; waits up to 95 s (Python SOLVE_S), within the cell deadline. */
-  async solveCaptcha(options: { timeoutMs?: number } = {}) {
-    if (options.timeoutMs !== undefined) positiveInteger('timeoutMs', options.timeoutMs);
-    // Leave the cell time to return; a cell timeout would reset JavaScript state.
-    const timeoutMs = Math.min(options.timeoutMs ?? 95_000, cellDeadline - Date.now() - 3000);
-    if (timeoutMs < 1000)
-      throw new Error('Too little cell time left; call solveCaptcha() in a new cell.');
-    return captcha.solve({ timeoutMs });
-  },
-  /** Python upload_file: existing local file(s) onto a file input (backendNodeId or selector); bytes on remote browsers. */
-  uploadFile(
-    target: number | string,
-    path: string | string[],
-    targetPage: Page = Reflect.get(realm, 'page') as Page,
-  ) {
-    return uploadFile(targetPage, target, path, config.browserKind === 'cloud');
   },
   async fillSecret(
     name: string,
@@ -695,7 +630,6 @@ process.on('message', async (message: WorkerRequest) => {
     return;
   }
   runId = message.runId;
-  cellDeadline = Date.now() + (message.timeoutMs ?? 30_000);
   output = '';
   pendingText = '';
   images = [];
