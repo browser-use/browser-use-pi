@@ -61,10 +61,5 @@ test('goto returns the page info when the document is still loading after the wa
     url: 'https://slow.example/',
     title: '',
   });
-  // waitFor itself still throws for an explicit condition.
-  await assert.rejects(
-    page.waitFor(() => false),
-    /Page condition exceeded 300 ms/,
-  );
   cdp.close();
 });

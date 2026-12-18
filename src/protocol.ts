@@ -53,10 +53,8 @@ export interface WorkerConfig extends importPolicy {
   focusTab?: boolean;
   browserSwitching?: boolean;
   dedicatedBrowser?: boolean;
-  /** Browser.cloud({captchaSolver: false}): the solver is switched off on connect and solveCaptcha() keeps it off. */
+  /** Browser.cloud({captchaSolver: false}): the solver is switched off on connect. */
   captchaSolver?: false;
-  /** Browser.cloud: uploadFile() sends bytes at once instead of trying a local path first. */
-  browserKind?: 'cloud';
   browserCodeSession?: boolean;
   operationTimeoutMs: number;
   maxOutputChars: number;
