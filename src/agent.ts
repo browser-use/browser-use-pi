@@ -475,17 +475,18 @@ export async function runAgent(
     streamFn: deadlineStream(
       (selected, request, settings) => {
         retryAfterMs = undefined;
-        // Claude refuses a forced tool call with thinking on, so forced turns turn thinking off where the model allows it.
+        // Claude refuses a forced tool call with thinking on, and models that cannot turn thinking off refuse it always.
         const claude =
           selected.api === 'anthropic-messages' || selected.api === 'bedrock-converse-stream';
-        const adaptiveOnly =
+        const thinkingStaysOn =
+          selected.thinkingLevelMap?.off === null ||
           (selected.compat as { supportsMidConvoEffort?: boolean } | undefined)
             ?.supportsMidConvoEffort === true;
         const toolChoice = !delivering()
           ? undefined
           : keepTools
             ? deliveryChoice
-            : adaptiveOnly
+            : claude && thinkingStaysOn
               ? undefined
               : (forcedChoice[selected.api] as ToolChoice | undefined);
         const { reasoning: _reasoning, ...unreasoned } = settings ?? {};
