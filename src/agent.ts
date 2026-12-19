@@ -417,6 +417,16 @@ export async function runAgent(
     mode: 'required',
     tools: deliveryTools.map((name) => ({ type: 'function', name })),
   } as unknown as ToolChoice;
+  // Other providers get only finish and finish_from_js on delivery turns, so a forced call is a delivery.
+  const forcedChoice: Record<string, string> = {
+    'anthropic-messages': 'any',
+    'bedrock-converse-stream': 'any',
+    'google-generative-ai': 'any',
+    'google-vertex': 'any',
+    'mistral-conversations': 'any',
+    'openai-completions': 'required',
+    'openai-responses': 'required',
+  };
   const refreshToolBudget = () => {
     context.toolChars = JSON.stringify(
       agent.state.tools.map(({ name, description, parameters }) => ({
@@ -465,9 +475,23 @@ export async function runAgent(
     streamFn: deadlineStream(
       (selected, request, settings) => {
         retryAfterMs = undefined;
+        // Claude refuses a forced tool call with thinking on, so forced turns turn thinking off where the model allows it.
+        const claude =
+          selected.api === 'anthropic-messages' || selected.api === 'bedrock-converse-stream';
+        const adaptiveOnly =
+          (selected.compat as { supportsMidConvoEffort?: boolean } | undefined)
+            ?.supportsMidConvoEffort === true;
+        const toolChoice = !delivering()
+          ? undefined
+          : keepTools
+            ? deliveryChoice
+            : adaptiveOnly
+              ? undefined
+              : (forcedChoice[selected.api] as ToolChoice | undefined);
+        const { reasoning: _reasoning, ...unreasoned } = settings ?? {};
         const base = settings?.fetch ?? globalThis.fetch;
         return config.streamFn(selected, redact(request, config.redact ?? []), {
-          ...settings,
+          ...(toolChoice && claude ? unreasoned : settings),
           // The provider's Retry-After for the one provider retry; pi-ai keeps response headers of failures to itself.
           // pi-ai's Google adapters refuse a custom fetch, so Google models retry without Retry-After.
           ...(selected.api.startsWith('google')
@@ -483,7 +507,7 @@ export async function runAgent(
                 },
               }),
           maxTokens: Math.min(selected.maxTokens, 32768, Math.floor(selected.contextWindow * 0.15)),
-          ...(delivering() && keepTools ? { toolChoice: deliveryChoice } : {}),
+          ...(toolChoice ? { toolChoice } : {}),
         });
       },
       // Python _deadlines: the first event within modelTimeoutMs, the whole stream within modelStreamTimeoutMs,
