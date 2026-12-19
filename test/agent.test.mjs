@@ -151,12 +151,13 @@ test('model failures and plain unfinished answers are distinct from completion',
     fauxAssistantMessage('partial', { stopReason: 'error', errorMessage: 'provider unavailable' }),
     fauxAssistantMessage('I will start'),
     fauxAssistantMessage('Still unfinished'),
+    fauxAssistantMessage('Done, see above'),
   ]);
   try {
     const failure = await s.agent.run('Research');
     assert.equal(failure.status, 'error');
     assert.match(failure.error, /provider unavailable/);
-    // A string schema takes a text reply as the answer; a structured one repairs once, then stays unfinished.
+    // A string schema takes a text reply as the answer; a structured one gets a repair and a correction, then stays unfinished.
     const schema = Type.Object({ answer: Type.String() });
     assert.equal((await s.agent.run('Research', { schema })).status, 'incomplete');
   } finally {

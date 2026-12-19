@@ -905,7 +905,9 @@ export async function runAgent(
             value === undefined
               ? TOOL_CALL_MARKUP.test(late)
                 ? 'That reply wrote a tool call as text; it was not run.'
-                : 'That text reply is not a valid result.'
+                : stringSchema
+                  ? 'That reply has no answer.'
+                  : 'That text reply is not JSON matching the result schema.'
               : await acceptResult(value, options.signal, undefined, finishRepairs >= 2).then(
                   () => void (stopped = undefined),
                   (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
