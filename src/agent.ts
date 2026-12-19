@@ -890,20 +890,38 @@ export async function runAgent(
           timestamp: Date.now(),
         };
         if (!keepTools) agent.state.tools = [finish, finishFromJs];
-        if (!checkBudgets([...agent.state.messages, repair], agent.state.systemPrompt)) {
-          finishRepairs = 1;
-          await agent.prompt(repair);
+        let next: AgentMessage | undefined = repair;
+        while (next && !checkBudgets([...agent.state.messages, next], agent.state.systemPrompt)) {
+          finishRepairs++;
+          await agent.prompt(next);
           while (await recover());
+          next = undefined;
           // Python: after the repair turn, text is accepted when it is a valid result (JSON for a structured schema).
           const late = replyText();
-          const value =
-            late !== undefined && !TOOL_CALL_MARKUP.test(late) ? textValue(late, true) : undefined;
-          // Nothing follows the repair turn: a delivery problem is noted, not refused.
-          if (value !== undefined)
-            await acceptResult(value, options.signal, undefined, true).then(
-              () => (stopped = undefined),
-              () => {},
-            );
+          if (late === undefined) break;
+          const value = TOOL_CALL_MARKUP.test(late) ? undefined : textValue(late, true);
+          // After the correction nothing follows, so a delivery problem is noted, not refused.
+          const reason =
+            value === undefined
+              ? TOOL_CALL_MARKUP.test(late)
+                ? 'That reply wrote a tool call as text; it was not run.'
+                : 'That text reply is not a valid result.'
+              : await acceptResult(value, options.signal, undefined, finishRepairs >= 2).then(
+                  () => void (stopped = undefined),
+                  (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+                );
+          // Claude 5.5 and Fable 5.1+ models refuse forced tool calls, so text gets the correction a refused delivery gets.
+          if (reason !== undefined && finishRepairs === 1)
+            next = {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `Not delivered: ${reason} Deliver now with finish or finish_from_js; this is the one correction.`,
+                },
+              ],
+              timestamp: Date.now(),
+            };
         }
       }
     }
