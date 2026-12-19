@@ -27,7 +27,7 @@ test('domain matching: boundaries, deny precedence, schemes and explicit empty a
   assert.throws(() => navigationPolicy({ allowedDomains: ['https://example.com'] }));
 });
 
-test('CDP domain guard: direct commands, redirects, script navigation, iframes and popups', async () => {
+test('CDP domain guard: direct commands, redirects, script navigation, iframes and popups', async (t) => {
   let blockedHits = 0;
   const server = createServer((req, res) => {
     if (req.headers.host.startsWith('localhost')) blockedHits++;
@@ -40,6 +40,7 @@ test('CDP domain guard: direct commands, redirects, script navigation, iframes a
     }
   });
   await new Promise((resolve) => server.listen(0, '0.0.0.0', resolve));
+  t.after(() => server.close());
   const port = server.address().port;
   const agent = await BrowserUse.create({ model: 'openai/gpt-5.4', allowedDomains: ['127.0.0.1'] });
   try {
@@ -69,16 +70,16 @@ test('CDP domain guard: direct commands, redirects, script navigation, iframes a
   } finally {
     await agent.close();
     await rm(agent.workspace, { recursive: true, force: true });
-    await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test('named secrets: domain scoped insertion, redacted observations/checkpoints and failure', async () => {
+test('named secrets: domain scoped insertion, redacted observations/checkpoints and failure', async (t) => {
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.end('<label>Password<input id="password"></label>');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
   const workspace = await mkdtemp(join(tmpdir(), 'bu-secret-test-'));
   const value = 'test-credential-72q';
   const agent = await BrowserUse.create({
@@ -121,7 +122,6 @@ test('named secrets: domain scoped insertion, redacted observations/checkpoints 
   } finally {
     await agent.close();
     await rm(workspace, { recursive: true, force: true });
-    await new Promise((resolve) => server.close(resolve));
   }
 });
 
