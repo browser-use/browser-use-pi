@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -57,9 +57,7 @@ test('Pi loop reads a real browser and returns schema-validated data with events
     }),
     (context) => {
       assert.ok(
-        getCurrentSystemPrompt(context.messages).includes(
-          `Workspace directory (JSON string): ${JSON.stringify(s.agent.workspace)}`,
-        ),
+        getCurrentSystemPrompt(context.messages).includes(JSON.stringify(s.agent.workspace)),
       );
       const result = context.messages.findLast((m) => m.role === 'toolResult');
       assert.equal(result.isError, false);
@@ -540,7 +538,11 @@ test('a rejected repair preserves the remaining budgets', async () => {
   for (const [name, expected, options] of [
     ['steps', 'max_steps', { maxSteps: 2 }],
     ['cost', 'cost_limit', { maxCostUsd: 0.01 }],
-    ['context', 'context_limit', { compaction: false, maxContextChars: 12000 }],
+    [
+      'context',
+      'context_limit',
+      { compaction: false, maxContextChars: SYSTEM_PROMPT.length + 5000 },
+    ],
     ['cancellation', 'cancelled', {}],
   ]) {
     const controller = new AbortController();
@@ -714,12 +716,11 @@ test('the agent can recover a prior observation window from its live redacted jo
       call('javascript', {
         code: `await page.goto(${JSON.stringify(fixture.url)}); console.log(JSON.stringify(await page.evaluate(() => { globalThis.journalReads = (globalThis.journalReads ?? 0) + 1; return {value:'journal-sample', separator:'line\u2028separator', secret:'journal-secret', observedAt:Date.now()}; })));`,
       }),
-      (context) => {
-        const match = getCurrentSystemPrompt(context.messages).match(
-          /^Run journal \(JSON path\): (.+)$/m,
-        );
-        assert.ok(match, 'The live journal must be discoverable before delivery.');
-        journalPath = JSON.parse(match[1]);
+      async () => {
+        const dir = join(s.agent.workspace, '.browser-use', 'runs');
+        const journals = (await readdir(dir)).filter((name) => name.endsWith('.jsonl'));
+        assert.equal(journals.length, 1);
+        journalPath = join(dir, journals[0]);
         return call('javascript', {
           code: `var journalText = require('node:fs').readFileSync(${JSON.stringify(journalPath)}, 'utf8');
 var journalEvents = journalText.split('\\n').filter(Boolean).map(JSON.parse);
@@ -751,19 +752,11 @@ var journalRecovered = {observation:JSON.parse(observedEnd.event.result.content.
     assert.ok(recovered.endedAt <= recovered.recoveredAt);
     assert.equal(recovered.redacted, true);
     assert.equal(recovered.readCount, 1);
-    let followUpPath;
-    s.faux.setResponses([
-      (context) => {
-        followUpPath = JSON.parse(
-          getCurrentSystemPrompt(context.messages).match(/^Run journal \(JSON path\): (.+)$/m)[1],
-        );
-        return call('finish', { result: 'continued' });
-      },
-    ]);
+    s.faux.setResponses([call('finish', { result: 'continued' })]);
     const next = await s.agent.followUp('Continue with a new run journal.');
     assert.equal(next.status, 'completed');
-    assert.equal(next.eventsPath, followUpPath);
-    assert.notEqual(followUpPath, journalPath);
+    assert.ok(next.eventsPath);
+    assert.notEqual(next.eventsPath, journalPath);
   } finally {
     await s.close();
   }

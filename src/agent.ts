@@ -27,8 +27,7 @@ import type {
   ContextMetrics,
 } from './types.js';
 import { redact } from './history.js';
-import { SEARCH_PROMPT, SYSTEM_PROMPT, captchaPrompt, downloadsPrompt } from './prompt.js';
-import { launchesBrowser } from './browser.js';
+import { SEARCH_PROMPT, SYSTEM_PROMPT } from './prompt.js';
 import { AX_PROMPT } from './ax.js';
 import {
   positiveInteger,
@@ -213,7 +212,7 @@ export async function runAgent(
   const javascript: AgentTool<typeof codeParameters> = {
     name: 'javascript',
     label: 'Browser JavaScript',
-    description: `Execute JavaScript in a persistent Node REPL with raw CDP. Cell deadline: ${config.cellTimeoutMs ?? DEFAULT_CELL_TIMEOUT_MS} ms. Checkpoint small batches before the deadline. Use screenshot() for native images.`,
+    description: `Execute JavaScript in a persistent Node REPL with raw CDP. Cell deadline: ${config.cellTimeoutMs ?? DEFAULT_CELL_TIMEOUT_MS} ms.`,
     parameters: codeParameters,
     executionMode: 'sequential',
     replay: 'never',
@@ -465,9 +464,6 @@ export async function runAgent(
         positiveInteger('observerTimeoutMs', options.observerTimeoutMs ?? 3000),
       )
     : undefined;
-  const journalGuidance = session?.eventsPath
-    ? `Run journal (JSON path): ${JSON.stringify(session.eventsPath)}\nRead relevant JSONL events to recover original tool execution times and observations. Event timestamps are not simultaneous page snapshots; never replace missing capture times with report time.\n`
-    : '';
   const agent = new Agent({
     // No sessionId, as Python 1.0.5 sends none: pi-ai turns it into OpenAI prompt_cache_key plus session_id and
     // x-client-request-id headers. With it (a4e738d), 123 of 199 BU Bench runs had one full cache miss mid-run and then
@@ -535,7 +531,7 @@ export async function runAgent(
     initialState: {
       model,
       messages: session?.messages ?? [],
-      systemPrompt: `${SYSTEM_PROMPT}${downloadsPrompt(launchesBrowser(config.browser) ? 'local' : config.browser?.kind === 'chrome' ? undefined : 'remote')}${config.browser?.kind === 'cloud' ? captchaPrompt(config.browser.captchaSolver !== false) : ''}${config.mode === 'ultrafast' ? AX_PROMPT : ''}${config.webSearch ? SEARCH_PROMPT : ''}\nWorkspace directory (JSON string): ${JSON.stringify(workspace)}. Relative file-tool paths and the JavaScript working directory start here. Save deliverables inside this directory; files outside it are not included by BrowserUse.files(). Use relative paths or the exact workspace value, not a guessed parent directory.\n${journalGuidance}${config.sensitiveData ? `Named secrets (values withheld): ${JSON.stringify(Object.fromEntries(Object.entries(config.sensitiveData).map(([name, entry]) => [name, entry.domains])))}. Use await fillSecret(name, backendNodeId, page) on an input found in the AX tree. Never read back, print or save credentials.\n` : ''}${config.instructions ?? ''}`,
+      systemPrompt: `${SYSTEM_PROMPT}${config.mode === 'ultrafast' ? AX_PROMPT : ''}${config.webSearch ? SEARCH_PROMPT : ''}\nWorkspace: ${JSON.stringify(workspace)}\n${config.sensitiveData ? `Named secrets (values withheld): ${JSON.stringify(Object.fromEntries(Object.entries(config.sensitiveData).map(([name, entry]) => [name, entry.domains])))}. Use await fillSecret(name, backendNodeId, page) on an input found in the AX tree. Never read back, print or save credentials.\n` : ''}${config.instructions ?? ''}`,
       thinkingLevel: config.reasoning ?? 'medium',
       tools: [
         javascript,
