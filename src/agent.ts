@@ -933,14 +933,16 @@ export async function runAgent(
               timestamp: Date.now(),
             };
         }
-        // A failed repair must not lose a refused text answer: it is delivered as it is.
+        // A failed repair must not lose a refused text answer: it is delivered with its problem noted.
         const original = TOOL_CALL_MARKUP.test(reply) ? undefined : textValue(reply, true);
-        if (!completion && spent() && original !== undefined)
+        if (!completion && spent() && original !== undefined) {
+          checkedDelivery = false;
           // The run's timer can fire during validateResult; a timed-out run stays timed out.
           await acceptResult(original, options.signal, undefined, true).then(
             () => void (spent() && (stopped = undefined)),
             () => {},
           );
+        }
       }
     }
   } catch (cause) {
