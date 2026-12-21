@@ -936,8 +936,9 @@ export async function runAgent(
         // A failed repair must not lose a refused text answer: it is delivered as it is.
         const original = TOOL_CALL_MARKUP.test(reply) ? undefined : textValue(reply, true);
         if (!completion && spent() && original !== undefined)
+          // The run's timer can fire during validateResult; a timed-out run stays timed out.
           await acceptResult(original, options.signal, undefined, true).then(
-            () => void (stopped = undefined),
+            () => void (spent() && (stopped = undefined)),
             () => {},
           );
       }
