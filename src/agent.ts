@@ -491,7 +491,18 @@ export async function runAgent(
               : (forcedChoice[selected.api] as ToolChoice | undefined);
         const { reasoning: _reasoning, ...unreasoned } = settings ?? {};
         const base = settings?.fetch ?? globalThis.fetch;
-        return config.streamFn(selected, redact(request, config.redact ?? []), {
+        // Anthropic refuses images in an error tool result, so Claude gets a failed cell's screenshots in a plain one.
+        const sent = claude
+          ? {
+              ...request,
+              messages: request.messages.map((m) =>
+                m.role === 'toolResult' && m.isError && m.content.some((c) => c.type === 'image')
+                  ? { ...m, isError: false }
+                  : m,
+              ),
+            }
+          : request;
+        return config.streamFn(selected, redact(sent, config.redact ?? []), {
           ...(toolChoice && claude ? unreasoned : settings),
           // The provider's Retry-After for the one provider retry; pi-ai keeps response headers of failures to itself.
           // pi-ai's Google adapters refuse a custom fetch, so Google models retry without Retry-After.
@@ -721,10 +732,7 @@ export async function runAgent(
       if (completion || stopped) return { action: 'end' };
       if (checkBudgets(context.messages, agent.state.systemPrompt, message.stopReason !== 'stop'))
         return { action: 'end' };
-      if (
-        finishRepairs === 1 &&
-        toolResults.some((result) => result.isError && deliveryTools.includes(result.toolName))
-      ) {
+      if (finishRepairs === 1 && toolResults.some((result) => result.isError)) {
         finishRepairs++;
         return undefined;
       }
@@ -924,6 +932,16 @@ export async function runAgent(
               ],
               timestamp: Date.now(),
             };
+        }
+        // A failed repair must not lose a refused text answer: it is delivered with its problem noted.
+        const original = TOOL_CALL_MARKUP.test(reply) ? undefined : textValue(reply, true);
+        if (!completion && spent() && original !== undefined) {
+          checkedDelivery = false;
+          // The run's timer can fire during validateResult; a timed-out run stays timed out.
+          await acceptResult(original, options.signal, undefined, true).then(
+            () => void (spent() && (stopped = undefined)),
+            () => {},
+          );
         }
       }
     }
