@@ -43,8 +43,12 @@ const WATCH = `function (key) {
   const seen = () => { if (w[key] === null) w[key] = Array.from(this.files || [], (f) => f.size) };
   this.addEventListener('input', seen, { once: true, capture: true });
 }`;
-const SEEN =
-  'function (key) { const w = this.ownerDocument.defaultView, s = w[key]; delete w[key]; return s }';
+// If the page stops the input event first, the key stays null, so read the input now.
+const SEEN = `function (key) {
+  const w = this.ownerDocument.defaultView, s = w[key] ?? Array.from(this.files || [], (f) => f.size);
+  delete w[key];
+  return s;
+}`;
 const PUT = `function (key, i, n, b64) {
   const w = this.ownerDocument.defaultView;
   ((w[key] ||= [])[i] ||= [])[n] = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
