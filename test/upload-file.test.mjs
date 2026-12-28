@@ -51,7 +51,7 @@ function remoteInput({ refusePath = true } = {}) {
         : {};
     if (method === 'Runtime.callFunctionOn') {
       const args = (params.arguments ?? []).map((a) => a.value);
-      if (params.functionDeclaration.includes('f.size'))
+      if (params.functionDeclaration.includes('return s'))
         return { result: { value: refusePath ? [] : fake.localSizes } };
       if (params.functionDeclaration.includes('atob')) {
         const [, i, n, b64] = args;

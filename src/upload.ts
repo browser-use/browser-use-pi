@@ -36,7 +36,15 @@ const find = (selector: string) => `(() => {
     return el; };
   return q(document);
 })()`;
-const SIZES = 'function () { return Array.from(this.files || [], (f) => f.size) }';
+// Input fires before change handlers clear the input; after cleanup, the missing null key stops late writes.
+const WATCH = `function (key) {
+  const w = this.ownerDocument.defaultView;
+  w[key] = null;
+  const seen = () => { if (w[key] === null) w[key] = Array.from(this.files || [], (f) => f.size) };
+  this.addEventListener('input', seen, { once: true, capture: true });
+}`;
+const SEEN =
+  'function (key) { const w = this.ownerDocument.defaultView, s = w[key]; delete w[key]; return s }';
 const PUT = `function (key, i, n, b64) {
   const w = this.ownerDocument.defaultView;
   ((w[key] ||= [])[i] ||= [])[n] = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -99,16 +107,17 @@ export async function uploadFile(
       );
     return response.result.value as unknown;
   };
+  const key = `__buUpload${randomBytes(4).toString('hex')}`;
   if (!remote) {
     try {
+      await call(WATCH, key);
       await page.cdp('DOM.setFileInputFiles', { objectId, files: paths.map((p) => p.full) });
-      const sizes = (await call(SIZES)) as number[];
+      const sizes = (await call(SEEN, key)) as number[];
       if (JSON.stringify(sizes) === JSON.stringify(paths.map((p) => p.size))) return sizes.length;
     } catch {
       // Rejected or empty: a remote browser behind cdpUrl. Send the bytes instead.
     }
   }
-  const key = `__buUpload${randomBytes(4).toString('hex')}`;
   try {
     for (const [i, p] of paths.entries()) {
       const data = await readFile(p.full);
