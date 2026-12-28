@@ -48,9 +48,11 @@ const SET = `function (key, meta) {
   const dt = new DataTransfer();
   meta.forEach(([name, type], i) => dt.items.add(new File(parts[i] || [], name, { type })));
   this.files = dt.files;
+  // Count before the events: many upload widgets read the file in their change handler, then clear the input.
+  const held = this.files.length;
   this.dispatchEvent(new Event('input', { bubbles: true }));
   this.dispatchEvent(new Event('change', { bubbles: true }));
-  return this.files.length;
+  return held;
 }`;
 
 /**
