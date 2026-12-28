@@ -36,10 +36,12 @@ const find = (selector: string) => `(() => {
     return el; };
   return q(document);
 })()`;
-// The input event comes before change, so this sees the files before a change handler can clear the input.
+// Input fires before change handlers clear the input; after cleanup, the missing null key stops late writes.
 const WATCH = `function (key) {
   const w = this.ownerDocument.defaultView;
-  this.addEventListener('input', () => (w[key] = Array.from(this.files || [], (f) => f.size)), { once: true, capture: true });
+  w[key] = null;
+  const seen = () => { if (w[key] === null) w[key] = Array.from(this.files || [], (f) => f.size) };
+  this.addEventListener('input', seen, { once: true, capture: true });
 }`;
 const SEEN =
   'function (key) { const w = this.ownerDocument.defaultView, s = w[key]; delete w[key]; return s }';
