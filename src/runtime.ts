@@ -269,7 +269,8 @@ export class BrowserRuntime {
       );
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const outputFile = join(directory, `${randomUUID()}.txt`);
-      await writeFile(outputFile, '', { flag: 'wx', mode: 0o600 });
+      // No exclusive flag: a retried exclusive create on a network mount fails with EEXIST on its own new file.
+      await writeFile(outputFile, '', { mode: 0o600 });
       // Ultrafast prints the page state after the cell's code, so its cells may run up to 10 s past timeoutMs,
       // out of the time left (Python 1.0.5 ed35726de): added on top, a short run lost its delivery turn.
       const response = this.receive(
