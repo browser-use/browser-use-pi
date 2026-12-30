@@ -101,7 +101,11 @@ let highlight = config.highlightActions ? actionHighlighter(browser) : undefined
 browser.aroundScreenshot = highlight?.hidden; // the model never sees the box
 const firstTab = config.dedicatedBrowser ? new FirstTab(config.agentTabs) : undefined;
 function openTabs() {
-  if (firstTab) browser.onTabCreated = (id) => firstTab.take(id);
+  if (firstTab)
+    browser.onTabCreated = (id) => {
+      firstTab.take(id);
+      send({ type: 'created', targetId: id }); // remembered across a worker restart
+    };
   return new Tabs(browser, (id) => send({ type: 'owned', targetId: id }), firstTab);
 }
 let tabs = openTabs();
@@ -116,7 +120,13 @@ function deferredPage(targetId?: string) {
         return Page.attach(browser, wanted);
       // The agent's own browser: take its empty tab rather than open a second one beside it.
       const empty = firstTab?.claimForPage(existing, deferred);
-      return empty ? Page.attach(browser, empty.targetId) : tabs.open();
+      if (!empty) return tabs.open();
+      return Page.attach(browser, empty.targetId).catch(() => {
+        // Not attachable, e.g. a new-tab page under a domain policy: leave it, as tabs.open() does.
+        firstTab?.take(empty.targetId);
+        deferred.targetId = '';
+        return tabs.open();
+      });
     },
     targetId,
   );

@@ -11,21 +11,23 @@ const html = (title) => `data:text/html,<title>${title}</title>`;
 /** A browser of its own per test, with its first tab's id and an agent on it. */
 async function session(t, options = {}, prepare) {
   const external = await openBrowser();
-  const cdp = await CDP.connect(external.endpoint);
+  let agent;
+  let cdp;
+  t.after(async () => {
+    await agent?.close().catch(() => {});
+    if (agent) await rm(agent.workspace, { recursive: true, force: true });
+    cdp?.close();
+    await external.close();
+  });
+  cdp = await CDP.connect(external.endpoint);
   const pages = async () =>
     (await cdp.send('Target.getTargets')).targetInfos.filter((p) => p.type === 'page');
   const first = prepare ? await prepare(cdp, pages) : (await pages())[0].targetId;
-  const agent = await BrowserUse.create({
+  agent = await BrowserUse.create({
     model: 'openai/gpt-5.4',
     browser: { cdpUrl: external.endpoint },
     dedicatedBrowser: true,
     ...options,
-  });
-  t.after(async () => {
-    await agent.close().catch(() => {});
-    await rm(agent.workspace, { recursive: true, force: true });
-    cdp.close();
-    await external.close();
   });
   const js = async (code) => {
     const { text } = await agent.execute(`JSON.stringify(await (async () => { ${code} })())`);
@@ -97,7 +99,7 @@ test('an empty tab the agent opened on purpose is not taken over', async (t) => 
   // The same after a worker restart, which loses JavaScript state.
   await assert.rejects(s.agent.execute('while(true){}', { timeoutMs: 50 }), /exceeded/);
   const after = await s.js(`return (await tabs.open('${html('after')}')).targetId`);
-  assert.notEqual(after, ids[2]);
+  assert.ok(!ids.includes(after));
 });
 
 test('a page that only looked at the empty tab gives it up; one that changed it keeps it', async (t) => {
@@ -156,18 +158,26 @@ test('a domain policy blocks the URL, and the allowed one then opens in the firs
   assert.equal((await s.pages()).length, 1);
 });
 
-test('a new-tab page a domain policy keeps closed to the agent falls back to a new tab', async (t) => {
-  const fixture = await startFixture();
-  t.after(() => fixture.close());
-  const s = await session(t, { allowedDomains: ['127.0.0.1'] }, async (cdp, pages) => {
-    const [initial] = await pages();
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'chrome://newtab/' });
-    await cdp.send('Target.closeTarget', { targetId: initial.targetId });
-    return targetId;
+for (const [name, code] of [
+  ['tabs.open', 'page = await tabs.open(URL)'],
+  ['page.goto', 'await page.goto(URL)'],
+])
+  test(`${name} falls back to a new tab when a domain policy keeps the new-tab page closed`, async (t) => {
+    const fixture = await startFixture();
+    t.after(() => fixture.close());
+    const s = await session(t, { allowedDomains: ['127.0.0.1'] }, async (cdp, pages) => {
+      const [initial] = await pages();
+      const { targetId } = await cdp.send('Target.createTarget', { url: 'chrome://newtab/' });
+      await cdp.send('Target.closeTarget', { targetId: initial.targetId });
+      return targetId;
+    });
+    const [id, url] = await s.js(
+      `${code.replace('URL', JSON.stringify(fixture.url))}; return [page.targetId, (await page.info()).url]`,
+    );
+    assert.notEqual(id, s.first);
+    assert.equal(url, `${fixture.url}/`);
+    assert.equal((await s.pages()).length, 2);
   });
-  const opened = await s.js(`return (await tabs.open('${fixture.url}')).targetId`);
-  assert.notEqual(opened, s.first);
-});
 
 test('reconnect() keeps the takeover for an unused empty tab and never retakes a used one', async (t) => {
   const s = await session(t);

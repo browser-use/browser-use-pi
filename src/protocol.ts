@@ -53,7 +53,7 @@ export interface WorkerConfig extends importPolicy {
   focusTab?: boolean;
   browserSwitching?: boolean;
   dedicatedBrowser?: boolean;
-  /** Tabs the agent opened so far, for a restarted worker. */
+  /** Tabs the agent created so far, for a restarted worker. */
   agentTabs?: string[];
   /** Browser.cloud({captchaSolver: false}): the solver is switched off on connect and solveCaptcha() keeps it off. */
   captchaSolver?: false;
@@ -77,6 +77,8 @@ export type WorkerRequest =
 export type WorkerResponse =
   | { type: 'action'; action: BrowserAction }
   | { type: 'owned'; targetId: string }
+  /** A tab the agent created, raw Target.createTarget included; unlike 'owned', cleanup may leave it. */
+  | { type: 'created'; targetId: string }
   | { type: 'endpoint'; endpoint: string }
   | { type: 'partial'; runId?: string; path: string; valueJson: string }
   | { type: 'ready'; targetId: string }

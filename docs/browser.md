@@ -19,7 +19,7 @@ The `javascript` tool is a persistent Node REPL. Top-level variables, functions 
 | `browser.send(method, params, sessionId?)`              | Root or scoped CDP commands                                                         |
 | `browser.waitFor(event, options)`                       | Subscribe before triggering an event                                                |
 
-`snapshot()` and `screenshot()` also refer to the current `page`. Assign `page = await tabs.open(url)` to switch it. With `dedicatedBrowser: true` the first `tabs.open(url)` works in the browser's empty tab instead of adding one, and cleanup leaves that tab open; later calls open new tabs. `evaluate` cannot capture Node variables; pass a JSON argument explicitly.
+`snapshot()` and `screenshot()` also refer to the current `page`. Assign `page = await tabs.open(url)` to switch it. With `dedicatedBrowser: true` the first `tabs.open(url)` works in the browser's unused empty tab instead of adding one, and cleanup leaves that tab open; later calls open new tabs. Under a domain policy only an `about:blank` tab can be reused. `evaluate` cannot capture Node variables; pass a JSON argument explicitly.
 
 ## AX → coordinates → click
 

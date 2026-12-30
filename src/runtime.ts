@@ -61,6 +61,7 @@ export class BrowserRuntime {
   }
   private worker: ChildProcess | undefined;
   private owned = new Set<string>();
+  private created = new Set<string>();
   private activeTarget: string | undefined;
   private targetId: string | undefined;
   private busy = false;
@@ -146,6 +147,7 @@ export class BrowserRuntime {
         this.partial = { path: message.path, value: JSON.parse(message.valueJson) };
       if (message.type === 'action') this.onAction?.(message.action);
       if (message.type === 'owned') this.owned.add(message.targetId);
+      if (message.type === 'created') this.created.add(message.targetId);
       // A switched browser survives a worker restart.
       if (message.type === 'endpoint') this.config.endpoint = message.endpoint;
     });
@@ -165,7 +167,7 @@ export class BrowserRuntime {
         {
           ...this.config,
           ...(this.targetId ? { targetId: this.targetId } : {}),
-          agentTabs: [...this.owned],
+          agentTabs: [...this.created],
         },
         (error) => {
           if (error) this.pending?.(error);
@@ -197,7 +199,8 @@ export class BrowserRuntime {
       };
       const message = (value: WorkerResponse) => {
         // Side messages a cell sends while running; only its result or error ends it.
-        if (!['owned', 'action', 'partial', 'endpoint'].includes(value.type)) finish(value);
+        if (!['owned', 'created', 'action', 'partial', 'endpoint'].includes(value.type))
+          finish(value);
       };
       const abort = () =>
         finish(
