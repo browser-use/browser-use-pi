@@ -99,6 +99,12 @@ test('typeText inserts text; scroll sends a mouse wheel, positive dy is down', a
   assert.match(SYSTEM_PROMPT, /await page\.typeText\(text\) inserts text into the focused element/);
   assert.match(SYSTEM_PROMPT, /await page\.pressKey\('Enter'\); await page\.scroll\(x, y, 600\)/);
   // m:1482: the start URL goes into the current tab; a new tab only for two pages at once or a retry.
-  assert.match(SYSTEM_PROMPT, /page is the current tab: open a URL there with await page\.goto\(url\)/);
-  assert.match(SYSTEM_PROMPT, /Open another tab only when the task needs two pages at once, or to retry a page that failed in this one/);
+  assert.match(
+    SYSTEM_PROMPT,
+    /page is the current tab: open a URL there with await page\.goto\(url\)/,
+  );
+  assert.match(
+    SYSTEM_PROMPT,
+    /Open another tab only when the task needs two pages at once, or to retry a page that failed in this one/,
+  );
 });
