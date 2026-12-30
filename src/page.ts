@@ -2,6 +2,7 @@ import type { Protocol } from 'devtools-protocol';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CDP } from './cdp.js';
 import { positiveInteger } from './protocol.js';
+import type { FirstTab } from './first-tab.js';
 
 export type AXNode = {
   id: number;
@@ -102,23 +103,33 @@ export class Page {
 
   private initialize: (() => Promise<Page>) | undefined;
   private initializing: Promise<void> | undefined;
+  private bound = false;
+  /** Anything beyond info(), snapshot() and screenshot() went through this handle. */
+  private used = false;
   static deferred(connection: CDP, initialize: () => Promise<Page>, targetId = '') {
     const page = new Page(connection, targetId, '');
     page.initialize = initialize;
     return page;
   }
   private async ready() {
-    if (!this.initialize) return;
+    if (!this.initialize || this.bound) return;
     this.initializing ??= this.initialize()
       .then((page) => {
         this.targetId = page.targetId;
         this.sessionId = page.sessionId;
-        this.initialize = undefined;
+        this.bound = true;
       })
       .finally(() => {
         this.initializing = undefined;
       });
     await this.initializing;
+  }
+  /** @internal A deferred page that only looked at its tab gives it up; its next use finds another. */
+  release() {
+    if (!this.initialize || this.initializing || this.used) return false;
+    this.bound = false;
+    this.targetId = '';
+    return true;
   }
   static async attach(connection: CDP, targetId: string) {
     const { sessionId } = await connection.send('Target.attachToTarget', {
@@ -130,12 +141,21 @@ export class Page {
     // 4 s, and a slow or failed one never fails the attach; a late one still takes effect. Waiting 20 s for each in turn
     // and throwing failed 32 BU Bench cells with "Page.enable exceeded 20000 ms", mostly tabs.get on a background tab.
     await Promise.all([
-      bounded(page.cdp('Page.enable'), ENABLE_WAIT_MS),
-      bounded(page.cdp('Runtime.enable'), ENABLE_WAIT_MS),
+      bounded(page.send('Page.enable'), ENABLE_WAIT_MS),
+      bounded(page.send('Runtime.enable'), ENABLE_WAIT_MS),
     ]);
     return page;
   }
   async cdp<
+    M extends keyof import('devtools-protocol/types/protocol-mapping.js').ProtocolMapping.Commands,
+  >(
+    method: M,
+    params?: import('devtools-protocol/types/protocol-mapping.js').ProtocolMapping.Commands[M]['paramsType'][0],
+  ) {
+    this.used = true;
+    return this.send(method, params);
+  }
+  private async send<
     M extends keyof import('devtools-protocol/types/protocol-mapping.js').ProtocolMapping.Commands,
   >(
     method: M,
@@ -157,9 +177,16 @@ export class Page {
     return this.info();
   }
   async info() {
-    return this.evaluate(() => ({ url: location.href, title: document.title }));
+    return this.run(() => ({ url: location.href, title: document.title }));
   }
   async evaluate<T, A = undefined>(
+    fn: ((argument: A) => T) | string,
+    argument?: A,
+  ): Promise<Awaited<T>> {
+    this.used = true;
+    return this.run(fn, argument);
+  }
+  private async run<T, A = undefined>(
     fn: ((argument: A) => T) | string,
     argument?: A,
   ): Promise<Awaited<T>> {
@@ -167,7 +194,7 @@ export class Page {
       typeof fn === 'string'
         ? fn
         : `(${fn.toString()})(${JSON.stringify(argument) ?? 'undefined'})`;
-    const response = await this.cdp('Runtime.evaluate', {
+    const response = await this.send('Runtime.evaluate', {
       expression,
       // Bound synchronous execution in Chrome too; rejecting a CDP promise does not stop it.
       timeout: this.connection.timeoutMs,
@@ -199,7 +226,7 @@ export class Page {
     throw new Error(`Page condition exceeded ${timeoutMs} ms.`);
   }
   async snapshot(): Promise<{ url: string; title: string; nodes: AXNode[] }> {
-    const { nodes } = await this.cdp('Accessibility.getFullAXTree');
+    const { nodes } = await this.send('Accessibility.getFullAXTree');
     return {
       ...(await this.info()),
       nodes: nodes
@@ -272,7 +299,7 @@ export class Page {
   async screenshot(options: { quality?: number } = {}) {
     // The page's own devicePixelRatio (emulation changes it) makes image pixels page.clickAt coordinates.
     // Raw evaluate: page.evaluate's userGesture would grant the page a user activation per capture.
-    const clip = await this.cdp('Runtime.evaluate', {
+    const clip = await this.send('Runtime.evaluate', {
       expression:
         '({ x: visualViewport.pageLeft, y: visualViewport.pageTop, width: visualViewport.width, height: visualViewport.height, scale: 1 / devicePixelRatio })',
       returnByValue: true,
@@ -283,7 +310,7 @@ export class Page {
         if (!(error instanceof Error) || !contextLost.test(error.message)) throw error;
       },
     );
-    const { data } = await this.cdp('Page.captureScreenshot', {
+    const { data } = await this.send('Page.captureScreenshot', {
       format: 'jpeg',
       quality: options.quality ?? 70,
       ...(clip && { clip }),
@@ -291,6 +318,7 @@ export class Page {
     return Buffer.from(data, 'base64');
   }
   async close() {
+    this.used = true;
     await this.ready();
     await this.connection.send('Target.closeTarget', { targetId: this.targetId });
   }
@@ -301,11 +329,29 @@ export class Tabs {
   constructor(
     readonly cdp: CDP,
     private own: (id: string) => void,
+    /** Set for a dedicated browser only. */
+    private first?: FirstTab,
   ) {}
   async list() {
     return (await this.cdp.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page');
   }
   async open(url = 'about:blank') {
+    const empty = this.first?.claimForOpen(await this.list());
+    // A tab that cannot be attached (just closed, or a new-tab page under a domain policy) stays as it is.
+    const reused = empty && (await Page.attach(this.cdp, empty.targetId).catch(() => undefined));
+    if (reused) {
+      try {
+        if (url !== empty.url) await reused.goto(url);
+      } catch (error) {
+        this.first?.openFailed(empty.targetId);
+        throw error;
+      }
+      return reused;
+    }
+    return this.create(url);
+  }
+  /** Always a new tab. */
+  private async create(url: string) {
     const { targetId } = await this.cdp.send('Target.createTarget', { url: 'about:blank' });
     this.own(targetId);
     const page = await Page.attach(this.cdp, targetId);
@@ -313,6 +359,7 @@ export class Tabs {
     return page;
   }
   async get(id: string) {
+    this.first?.take(id);
     return Page.attach(this.cdp, id);
   }
 }

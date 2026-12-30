@@ -62,6 +62,8 @@ export class CDP {
   /** Default mode: a page call that a JS dialog holds fails in about 0.3 s naming the dialog, instead of waiting
    * out the operation timeout (Python 1.0.5 f629805a4). Ultrafast accepts dialogs itself. */
   nameDialogs = false;
+  /** Every tab created through this connection, raw Target.createTarget included. */
+  onTabCreated: ((targetId: string) => void) | undefined;
   get observationTargetId() {
     let targetId = this.activity.targetId;
     const visited = new Set<string>();
@@ -306,6 +308,8 @@ export class CDP {
         if (value === target) this.activity.targets.delete(id);
       this.activity.parents.delete(target);
     }
+    if (method === 'Target.createTarget')
+      this.onTabCreated?.((result as Commands['Target.createTarget']['returnType']).targetId);
     if (method === 'Target.getTargets' || method === 'Target.getTargetInfo') {
       const infos =
         method === 'Target.getTargets'

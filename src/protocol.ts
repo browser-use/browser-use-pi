@@ -53,6 +53,8 @@ export interface WorkerConfig extends importPolicy {
   focusTab?: boolean;
   browserSwitching?: boolean;
   dedicatedBrowser?: boolean;
+  /** Tabs the agent opened so far, for a restarted worker. */
+  agentTabs?: string[];
   /** Browser.cloud({captchaSolver: false}): the solver is switched off on connect and solveCaptcha() keeps it off. */
   captchaSolver?: false;
   /** Browser.cloud: uploadFile() sends bytes at once instead of trying a local path first. */

@@ -264,7 +264,7 @@ test('a dedicated browser reuses Chromium new-tab pages', async () => {
 });
 
 test("a tab code works in through `const page` is current, and keepTabs 'current' keeps it", async () => {
-  // `const page = await tabs.open(url)` shadows the global, which stays on the empty tab.
+  // `const page = await tabs.open(url)` shadows the global, which has no tab yet.
   const external = await openBrowser();
   const cdp = await CDP.connect(external.endpoint);
   const pages = async () =>
@@ -281,7 +281,7 @@ test("a tab code works in through `const page` is current, and keepTabs 'current
     await agent.close({ keepTabs: 'current' });
     const left = await pages();
     assert.equal(left.find((t) => t.targetId === current)?.title, 'work');
-    assert.deepEqual(left.map((t) => t.title).sort(), ['about:blank', 'work']);
+    assert.equal(left.length, 1, 'The work is in the first tab; no empty one stays beside it.');
   } finally {
     await rm(agent.workspace, { recursive: true, force: true });
     cdp.close();
@@ -297,7 +297,7 @@ test('closing the tab the code worked in hands current back to the page global',
     dedicatedBrowser: true,
   });
   try {
-    await agent.execute('await page.info()');
+    await agent.execute("await page.goto('data:text/html,<title>main</title>')");
     const main = agent.currentTarget;
     await agent.execute(
       "const t = await tabs.open('data:text/html,<title>side</title>'); await t.info()",

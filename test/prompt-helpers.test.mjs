@@ -96,3 +96,8 @@ test('without nameDialogs (ultrafast accepts dialogs itself) calls are untouched
   assert.deepEqual(await click, {});
   cdp.close();
 });
+
+test('the prompt starts in the current tab and keeps tabs.open for a second one', () => {
+  assert.match(SYSTEM_PROMPT, /page is the current tab: start with page\.goto\(url\)/);
+  assert.match(SYSTEM_PROMPT, /Only when you need a second tab: page = await tabs\.open\(url\)/);
+});

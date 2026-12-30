@@ -9,6 +9,7 @@ import { extname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CDP, webSocketEndpoint } from './cdp.js';
 import { Page, Tabs } from './page.js';
+import { FirstTab } from './first-tab.js';
 import { positiveInteger } from './protocol.js';
 import type { Image, WorkerConfig, WorkerRequest, WorkerResponse } from './protocol.js';
 import { CELL_INSPECT_OPTIONS } from './protocol.js';
@@ -98,28 +99,29 @@ async function downloads() {
 let captcha = new CaptchaWatch(browser, { off: config.captchaSolver === false });
 let highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
 browser.aroundScreenshot = highlight?.hidden; // the model never sees the box
-let tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
-const chromiumEmptyPageUrls = new Set([
-  'about:blank',
-  'chrome://newtab',
-  'chrome://newtab/',
-  'chrome://new-tab-page',
-  'chrome://new-tab-page/',
-]);
+const firstTab = config.dedicatedBrowser ? new FirstTab(config.agentTabs) : undefined;
+function openTabs() {
+  if (firstTab) browser.onTabCreated = (id) => firstTab.take(id);
+  return new Tabs(browser, (id) => send({ type: 'owned', targetId: id }), firstTab);
+}
+let tabs = openTabs();
 function deferredPage(targetId?: string) {
-  return Page.deferred(
+  const deferred: Page = Page.deferred(
     browser,
     async () => {
       const existing = await tabs.list();
+      const wanted = deferred.targetId;
       // Only create a replacement when the target is actually absent, not on an attach timeout.
-      if (targetId && existing.some((t) => t.targetId === targetId)) return tabs.get(targetId);
+      if (wanted && existing.some((t) => t.targetId === wanted))
+        return Page.attach(browser, wanted);
       // The agent's own browser: take its empty tab rather than open a second one beside it.
-      const blank =
-        config.dedicatedBrowser && existing.find((t) => chromiumEmptyPageUrls.has(t.url));
-      return blank ? tabs.get(blank.targetId) : tabs.open();
+      const empty = firstTab?.claimForPage(existing, deferred);
+      return empty ? Page.attach(browser, empty.targetId) : tabs.open();
     },
     targetId,
   );
+  if (firstTab) firstTab.page = deferred;
+  return deferred;
 }
 const page = deferredPage(config.targetId);
 let outputFile: string | undefined;
@@ -468,6 +470,8 @@ Object.assign(realm, {
       targetId = undefined;
       send({ type: 'endpoint', endpoint });
     }
+    // The new handle starts unused; a tab the old one worked in stays the agent's.
+    if (firstTab?.page?.targetId && !firstTab.page.release()) firstTab.take(firstTab.page.targetId);
     browser.close();
     browser = CDP.lazy(
       config.endpoint,
@@ -482,7 +486,7 @@ Object.assign(realm, {
     highlight = config.highlightActions ? actionHighlighter(browser) : undefined;
     browser.aroundScreenshot = highlight?.hidden;
     browser.observeResponse = captureResponse;
-    tabs = new Tabs(browser, (id) => send({ type: 'owned', targetId: id }));
+    tabs = openTabs();
     Object.assign(realm, { browser, tabs, page: deferredPage(targetId) });
     observe();
     sessionMoved?.();

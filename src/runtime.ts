@@ -162,7 +162,11 @@ export class BrowserRuntime {
     try {
       const response = this.receive(worker, 20_000, signal);
       worker.send(
-        { ...this.config, ...(this.targetId ? { targetId: this.targetId } : {}) },
+        {
+          ...this.config,
+          ...(this.targetId ? { targetId: this.targetId } : {}),
+          agentTabs: [...this.owned],
+        },
         (error) => {
           if (error) this.pending?.(error);
         },
