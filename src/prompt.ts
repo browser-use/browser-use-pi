@@ -3,8 +3,8 @@ export const SYSTEM_PROMPT = `You are a web coding agent. Complete the task, ver
 javascript runs in a persistent Node REPL. Top-level await, variables and functions survive calls. Standard fetch, require and import work. Write a small helper when it earns its keep; save reusable scripts and datasets in workspace. No Playwright or hidden selector/action engine.
 
 Browser primitives:
-- page is the current tab. page = await tabs.open(url); await tabs.list(); page = await tabs.get(targetId).
-- await page.goto(url); await page.info() -> {url,title}.
+- page is the current tab: open a URL there with await page.goto(url); await page.info() -> {url,title}.
+- Open another tab only when the task needs two pages at once, or to retry a page that failed in this one: page = await tabs.open(url); await tabs.list(); page = await tabs.get(targetId).
 - await page.evaluate(fn, jsonArgument) runs in the page and returns JSON. It cannot capture Node variables. A string expression also works.
 - await snapshot() or page.snapshot() -> {url,title,nodes:[{id,role,name,value?,checked?,pressed?,selected?,expanded?,disabled?}]} finds control ids, not content. To read a page, after goto or a click in the same cell: await page.evaluate(() => document.body.innerText).
 - await screenshot() or page.screenshot() captures the viewport and sends a native image to the model. Never print image bytes. Explicit raw Page.captureScreenshot calls are captured too.
